@@ -9,7 +9,8 @@
   <title>쇼핑백라이브 주문하기</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- [v6.5] 카카오(다음) 우편번호 서비스 — 무료 공식 스크립트 (가입·API 키 불필요, 주소 찾기 레이어 모달용) -->
-  <script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
+  <!-- [v6.5a] t1.daumcdn.net 주소는 2026-12-31 종료 예정 안내가 떠서 공식 새 주소 t1.kakaocdn.net 사용 (동일 스크립트) -->
+  <script src="https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
   <!-- Supabase JS SDK: 상품 변경 Realtime 구독용 (로드 실패해도 30초 자동 새로고침으로 동작) -->
   <script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onload="window.__onSupabaseSdkLoaded && window.__onSupabaseSdkLoaded()"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
@@ -216,7 +217,8 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 손님 주문 시스템 v6.5 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.5a (GitHub Pages + Supabase 실시간 DB)
+    //    · [v6.5a] 카카오 우편번호 스크립트 주소 t1.kakaocdn.net 사용 (t1.daumcdn.net 2026-12-31 종료 예정)
     //    · [v6.5] 배송지 입력: '주소 찾기' 버튼 → 카카오(다음) 우편번호 인페이지 레이어 모달
     //             → 클릭한 주소를 '(우편번호) 도로명 전체주소'로 자동 입력 + 상세주소로 포커스 이동
     //    · [v6.4] 내 정산서: 같은 날(KST) 접수 주문은 묶음배송 기준으로 배송비·총액 표시
