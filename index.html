@@ -1980,6 +1980,13 @@
       const savedCart = readJsonLS(LS_CART_KEY);
       state.cart = Array.isArray(savedCart) ? savedCart : [];
       bindEvents();
+      // 관리자 진입 보조: 주소 끝에 #admin 을 붙이면 인증 창을 바로 띄움 (비밀번호는 그대로 필요)
+      if (location.hash === '#admin' || /[?&]admin=1(&|$)/.test(location.search)) {
+        document.getElementById('adminPwInput').value = '';
+        const am = document.getElementById('adminAuthModal');
+        am.classList.remove('hidden');
+        am.classList.add('flex');
+      }
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden && state.products.length) refreshPublicQuiet(false);
       });
