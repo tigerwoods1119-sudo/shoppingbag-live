@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 쇼핑백라이브 관리자 전용 v7.3a (GitHub Pages + Supabase 실시간 DB) -->
+<!-- 쇼핑백라이브 관리자 전용 v7.4 (GitHub Pages + Supabase 실시간 DB) -->
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -301,7 +301,7 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 관리자 전용 v7.3a (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 관리자 전용 v7.4 (GitHub Pages + Supabase 실시간 DB)
     //  - 전용 주소: /shoppingbag-live/admin.html (검색엔진 noindex, nofollow)
     //  - 로그인: 관리자 PIN 검증은 DB(admin_get_all RPC)에서
     //  - 이 기기 자동 로그인: localStorage 에 PIN 을 저장해 두고 다음 방문 때
@@ -1095,11 +1095,21 @@
       return a ? a.displayTotal : (Number(o.total) || 0);
     }
 
+    // [v7.4] 정산 복사: 품목·수량·금액 내역 + 합계 통합 형식 (묶음 통합 품목 g.items 재사용 — 같은 상품은 수량·금액 자동 합산)
     function groupSettlementMessage(g) {
       const brand = (state.adminSettings && state.adminSettings.brandName) || '쇼핑백라이브';
-      const nm = g.name || '고객';
-      const shipText = g.shippingFee > 0 ? ('배송비 ' + formatWon(g.shippingFee)) : '배송비 0원 (무료배송)';
-      return '[' + brand + '] ' + nm + '님 주문 ' + g.count + '건 합산: 상품 ' + formatWon(g.itemsTotal) + ' + ' + shipText + ' = 총 ' + formatWon(g.grandTotal);
+      let nm = String(g.name || '').trim();
+      if (!nm) nm = String(g.nickname || '').trim();
+      if (!nm) nm = '고객';
+      const lines = [];
+      lines.push('[' + brand + '] ' + nm + '님 주문 정산 (' + (Number(g.count) || 0) + '건)');
+      (g.items || []).forEach(function (it) {
+        lines.push('- ' + String(it.name || '') + ' × ' + (Number(it.qty) || 0) + ' (' + formatWon(it.amount) + ')');
+      });
+      lines.push('상품 합계: ' + formatWon(g.itemsTotal));
+      lines.push('배송비: ' + (g.shippingFee > 0 ? formatWon(g.shippingFee) : '0원 (무료배송)'));
+      lines.push('총 입금 금액: ' + formatWon(g.grandTotal));
+      return lines.join('\n');
     }
 
     // [v7.3a] 배송지 3칸(탭) 복사: A열 닉네임(없으면 이름) · B열 전화번호 · C열 전체주소 — 탭(\t) 구분, 빈 칸도 자리 보존 (셋 다 비면 '')
@@ -1522,7 +1532,7 @@
       document.getElementById('btnReloadOrders').addEventListener('click', function () {
         loadAdminAll().then(function () { showToast('주문 새로고침 완료'); });
       });
-      // [v7.1] 고객별 묶음 정산 · 정산 복사 버튼 · [v7.3a] 배송지(닉네임 ⇥ 전화번호 ⇥ 전체주소) 탭 구분 3칸 복사 버튼
+      // [v7.1] 고객별 묶음 정산 · [v7.4] 정산 복사(품목·수량·금액 내역 + 합계 통합) · [v7.3a] 배송지(닉네임 ⇥ 전화번호 ⇥ 전체주소) 탭 구분 3칸 복사 버튼
       document.getElementById('adminGroupsList').addEventListener('click', function (e) {
         const contactBtn = e.target.closest('[data-copy-contact]');
         if (contactBtn) {
