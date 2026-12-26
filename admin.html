@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 쇼핑백라이브 관리자 전용 v7 (GitHub Pages + Supabase 실시간 DB) -->
+<!-- 쇼핑백라이브 관리자 전용 v7.1 (GitHub Pages + Supabase 실시간 DB) -->
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -157,6 +157,19 @@
 
     <!-- 탭 2: 주문/정산 내역 -->
     <section id="adminTabOrders" class="hidden space-y-3">
+      <!-- [v7.1] 고객별 묶음 정산: 같은 날(KST) · 같은 연락처 주문 자동 합산 (배송비는 묶음당 딱 1번만) -->
+      <div id="adminGroupCard" class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-extrabold text-gray-900">고객별 묶음 정산</h2>
+            <p class="text-[11px] text-gray-500">같은 날 · 같은 연락처 주문 자동 합산 · 배송비는 묶음당 딱 1번만</p>
+          </div>
+          <span id="adminGroupCount" class="px-2.5 py-1 rounded-lg bg-deepgreen-soft text-deepgreen text-[11px] font-extrabold shrink-0"></span>
+        </div>
+        <div id="adminGroupSummary" class="text-[11px] font-bold text-gray-500"></div>
+        <div id="adminGroupsList" class="space-y-3"></div>
+      </div>
+
       <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -288,7 +301,7 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 관리자 전용 v7 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 관리자 전용 v7.1 (GitHub Pages + Supabase 실시간 DB)
     //  - 전용 주소: /shoppingbag-live/admin.html (검색엔진 noindex, nofollow)
     //  - 로그인: 관리자 PIN 검증은 DB(admin_get_all RPC)에서
     //  - 이 기기 자동 로그인: localStorage 에 PIN 을 저장해 두고 다음 방문 때
@@ -429,6 +442,9 @@
         id: Number(o.id) || 0,
         orderNo: o.orderNo || o.order_no || '',
         dateTime: dt ? dt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : String(o.dateTime || ''),
+        createdAtRaw: o.createdAt ? String(o.createdAt) : '',
+        dateKey: kstDateKey(o.createdAt),          // [v7.1] KST 기준 YYYY-MM-DD (묶음 그룹핑용)
+        phoneKey: digitsOnly(o.phone || ''),        // [v7.1] 연락처 숫자만 (묶음 그룹핑용)
         name: o.customerName || o.name || '',
         nickname: o.nickname || '',
         phone: o.phone || '',
@@ -879,10 +895,220 @@
       '</div>';
     }
 
+    // =====================================================================
+    //  [v7.1] 고객별 묶음 정산 (같은 날 KST · 같은 연락처 자동 합산)
+    //   - groupItemsTotal  = 묶음 내 모든 주문의 상품합계 합산
+    //   - groupShippingFee = groupItemsTotal >= freeShippingThreshold ? 0 : shippingFee
+    //                        (묶음당 0원 또는 딱 1번만 — 손님 화면 computeCartTotals 와 같은 규칙)
+    //   - groupGrandTotal  = groupItemsTotal + groupShippingFee
+    //   - 연락처는 숫자만 비교, 비어 있으면 이름 기준
+    // =====================================================================
+    let lastOrderGroups = [];
+
+    function digitsOnly(v) {
+      return String(v == null ? '' : v).replace(/\D+/g, '');
+    }
+
+    /** ISO 시각 → KST(UTC+9) 기준 YYYY-MM-DD */
+    function kstDateKey(v) {
+      if (v === undefined || v === null || v === '') return '';
+      const d = new Date(v);
+      if (isNaN(d.getTime())) return '';
+      return new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    }
+
+    function kstDateLabel(dateKey) {
+      if (!dateKey) return '날짜 없음';
+      const days = ['일', '월', '화', '수', '목', '금', '토'];
+      const d = new Date(dateKey + 'T00:00:00Z');
+      return dateKey + (isNaN(d.getTime()) ? '' : ' (' + days[d.getUTCDay()] + ')');
+    }
+
+    /** 묶음 배송비 계산 설정 (설정 탭 값 · 없으면 기본 무료배송 50,000원 / 배송비 4,000원) */
+    function getGroupShippingConfig() {
+      const st = state.adminSettings || {};
+      const feeOk = st.shippingFee !== undefined && st.shippingFee !== null && st.shippingFee !== '' && isFinite(Number(st.shippingFee));
+      const thOk = st.freeShippingThreshold !== undefined && st.freeShippingThreshold !== null && st.freeShippingThreshold !== '' && isFinite(Number(st.freeShippingThreshold));
+      return {
+        fee: feeOk ? Math.max(0, Number(st.shippingFee)) : 4000,
+        threshold: thOk ? Math.max(0, Number(st.freeShippingThreshold)) : 50000
+      };
+    }
+
+    /** 묶음 안 주문들의 상품 내역을 같은 상품명끼리 수량 합산 */
+    function mergeGroupItems(groupOrders) {
+      const map = {};
+      const order = [];
+      groupOrders.forEach(function (o) {
+        const lines = [];
+        if (Array.isArray(o.items) && o.items.length) {
+          o.items.forEach(function (it) {
+            const qty = Number(it.qty) || 0;
+            const price = Number(it.price) || 0;
+            const hasLine = it.line_total !== undefined && it.line_total !== null && isFinite(Number(it.line_total));
+            lines.push({
+              name: String(it.name || ''),
+              qty: qty,
+              amount: hasLine ? Number(it.line_total) : (price * qty)
+            });
+          });
+        } else {
+          String(o.itemsText || '').split('\n').forEach(function (line) {
+            const m = line.match(/^(.+) × (\d+) \(.*\)\s*$/);
+            if (!m) return;
+            lines.push({ name: m[1], qty: Number(m[2]) || 0, amount: 0 });
+          });
+        }
+        lines.forEach(function (it) {
+          if (!it.name) return;
+          if (!map[it.name]) { map[it.name] = { name: it.name, qty: 0, amount: 0 }; order.push(it.name); }
+          map[it.name].qty += it.qty;
+          map[it.name].amount += it.amount;
+        });
+      });
+      return order.map(function (nm) { return map[nm]; });
+    }
+
+    /** 최신순 주문 배열 → 고객 묶음 배열 (같은 날 KST + 같은 연락처[숫자] / 연락처 없으면 이름) */
+    function buildOrderGroups(ordersDesc) {
+      const cfg = getGroupShippingConfig();
+      const map = {};
+      const keys = [];
+      (ordersDesc || []).forEach(function (o) {
+        const dk = o.dateKey || kstDateKey(o.createdAtRaw || '');
+        const ph = digitsOnly(o.phoneKey !== undefined ? o.phoneKey : o.phone);
+        const nm = String(o.name || '').trim().replace(/\s+/g, ' ');
+        const contactKey = ph ? ('p:' + ph) : (nm ? ('n:' + nm) : ('o:' + (o.orderNo || o.id || '')));
+        const k = dk + '|' + contactKey;
+        if (!map[k]) { map[k] = { key: k, dateKey: dk, orders: [] }; keys.push(k); }
+        map[k].orders.push(o);
+      });
+      return keys.map(function (k) {
+        const g = map[k];
+        const ords = g.orders;
+        const latest = ords[0]; // ordersDesc 가 최신순 → 첫 주문이 가장 최근 주문
+        const items = mergeGroupItems(ords);
+        const itemsTotal = ords.reduce(function (s, o) { return s + (Number(o.subtotal) || 0); }, 0);
+        const ordersShippingTotal = ords.reduce(function (s, o) { return s + (Number(o.shipping) || 0); }, 0);
+        const shippingFee = (itemsTotal <= 0) ? 0 : ((cfg.threshold > 0 && itemsTotal < cfg.threshold) ? cfg.fee : 0);
+        const grandTotal = itemsTotal + shippingFee;
+        const qty = ords.reduce(function (s, o) { return s + (Number(o.qty) || 0); }, 0);
+        const unpaidCount = ords.filter(function (o) { return o.paid !== 'Y'; }).length;
+        return {
+          key: k,
+          dateKey: g.dateKey,
+          dateLabel: kstDateLabel(g.dateKey),
+          name: latest.name || '',
+          nickname: latest.nickname || '',
+          phone: latest.phone || '',
+          address: latest.address || '',
+          orders: ords,
+          count: ords.length,
+          items: items,
+          qty: qty,
+          itemsTotal: itemsTotal,
+          ordersShippingTotal: ordersShippingTotal,
+          shippingFee: shippingFee,
+          grandTotal: grandTotal,
+          freeShipping: shippingFee === 0,
+          unpaidCount: unpaidCount
+        };
+      });
+    }
+
+    function groupSettlementMessage(g) {
+      const brand = (state.adminSettings && state.adminSettings.brandName) || '쇼핑백라이브';
+      const nm = g.name || '고객';
+      const shipText = g.shippingFee > 0 ? ('배송비 ' + formatWon(g.shippingFee)) : '배송비 0원 (무료배송)';
+      return '[' + brand + '] ' + nm + '님 주문 ' + g.count + '건 합산: 상품 ' + formatWon(g.itemsTotal) + ' + ' + shipText + ' = 총 ' + formatWon(g.grandTotal);
+    }
+
+    function groupCardHtml(g, idx) {
+      const itemsHtml = g.items.length
+        ? g.items.map(function (it) {
+            return '<div class="flex justify-between gap-2">' +
+              '<span class="font-bold text-gray-800">' + esc(it.name) + ' <span class="text-gray-500">× ' + it.qty + '</span></span>' +
+              '<span class="font-bold text-gray-600 shrink-0">' + formatWon(it.amount) + '</span></div>';
+          }).join('')
+        : '<div class="text-gray-400">상품 내역이 없습니다.</div>';
+      const shipBadge = g.shippingFee > 0
+        ? '<span class="px-2 py-0.5 rounded-lg font-extrabold bg-amber-100 text-amber-800">' + formatWon(g.shippingFee) + ' · 1회만</span>'
+        : '<span class="px-2 py-0.5 rounded-lg font-extrabold bg-emerald-100 text-emerald-700">0원 · 무료배송</span>';
+      const paidBadge = g.unpaidCount === 0
+        ? '<span class="px-2 py-0.5 rounded-lg font-extrabold bg-emerald-100 text-emerald-700">입금확인 ✓</span>'
+        : '<span class="px-2 py-0.5 rounded-lg font-extrabold bg-amber-100 text-amber-800">입금대기 ' + g.unpaidCount + '건</span>';
+      return '<div class="border border-deepgreen/20 rounded-2xl p-3 bg-gray-50/70 space-y-2 text-xs" data-group-idx="' + idx + '">' +
+        '<div class="flex justify-between items-start gap-2">' +
+          '<div class="min-w-0">' +
+            '<div class="font-extrabold text-gray-900">' + esc(g.name || '이름 없음') +
+              (g.nickname ? ' <span class="text-gray-500 font-bold">(' + esc(g.nickname) + ')</span>' : '') +
+              (g.phone ? ' <span class="text-gray-500 font-medium">' + esc(g.phone) + '</span>' : '') +
+            '</div>' +
+            '<div class="text-[11px] text-gray-500 font-bold mt-0.5">' + esc(g.dateLabel) + ' · 주문 ' + g.count + '건</div>' +
+            (g.address ? '<div class="text-[11px] text-gray-500">' + esc(g.address) + '</div>' : '') +
+          '</div>' +
+          '<div class="text-right shrink-0 space-y-1">' +
+            '<div class="text-[10px] text-gray-500 font-bold">최종 입금 금액</div>' +
+            '<div class="text-base font-extrabold text-deepgreen leading-none">' + formatWon(g.grandTotal) + '</div>' +
+            '<div>' + paidBadge + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-xl border border-gray-100 p-2.5 space-y-1">' +
+          '<div class="text-[10px] font-extrabold text-gray-400">상품 내역 통합 (' + g.items.length + '종 · ' + g.qty + '개)</div>' +
+          itemsHtml +
+        '</div>' +
+        '<div class="bg-white rounded-xl border border-gray-100 p-2.5 space-y-1">' +
+          '<div class="flex justify-between"><span class="text-gray-500">상품 합계</span><span class="font-bold text-gray-800">' + formatWon(g.itemsTotal) + '</span></div>' +
+          '<div class="flex justify-between items-center"><span class="text-gray-500">묶음 배송비</span>' + shipBadge + '</div>' +
+          '<div class="flex justify-between items-center pt-1 border-t border-gray-100">' +
+            '<span class="font-extrabold text-gray-800">최종 입금 금액</span>' +
+            '<span class="font-extrabold text-deepgreen text-sm">' + formatWon(g.grandTotal) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="flex justify-end">' +
+          '<button type="button" data-copy-group="' + idx + '" class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-300 text-deepgreen font-extrabold hover:bg-emerald-100 active:scale-95 transition">정산 복사</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderGroupSettlements(ordersDesc) {
+      const listEl = document.getElementById('adminGroupsList');
+      const cardEl = document.getElementById('adminGroupCard');
+      const sumEl = document.getElementById('adminGroupSummary');
+      const cntEl = document.getElementById('adminGroupCount');
+      if (!listEl) return;
+      const groups = buildOrderGroups(ordersDesc || []);
+      lastOrderGroups = groups;
+      if (!groups.length) {
+        // 주문이 없으면 묶음 정산 카드는 숨김 (아래 '손님별 주문/정산 내역' 카드에 빈 안내 1번만 표시)
+        if (cardEl) cardEl.classList.add('hidden');
+        listEl.innerHTML = '';
+        if (sumEl) sumEl.textContent = '';
+        if (cntEl) cntEl.textContent = '';
+        return;
+      }
+      if (cardEl) cardEl.classList.remove('hidden');
+      const cfg = getGroupShippingConfig();
+      let grandSum = 0;
+      let savedSum = 0;
+      groups.forEach(function (g) {
+        grandSum += g.grandTotal;
+        savedSum += Math.max(0, g.ordersShippingTotal - g.shippingFee);
+      });
+      if (cntEl) cntEl.textContent = '고객 ' + groups.length + '묶음';
+      if (sumEl) {
+        sumEl.textContent = '묶음 최종 입금 합계 ' + formatWon(grandSum) +
+          (savedSum > 0 ? ' · 묶음 배송비 절약 ' + formatWon(savedSum) : '') +
+          ' · 무료배송 기준 ' + formatWon(cfg.threshold);
+      }
+      listEl.innerHTML = groups.map(groupCardHtml).join('');
+    }
+
     function renderAdminOrders() {
       const el = document.getElementById('adminOrdersList');
       const stats = document.getElementById('adminOrderStats');
       const orders = state.adminOrders.slice().reverse(); // 최신순
+      renderGroupSettlements(orders); // [v7.1] 고객별 묶음 정산 요약 카드
       if (!orders.length) {
         el.innerHTML = '<div class="text-center py-8 text-xs text-gray-400">접수된 주문이 없습니다.</div>';
         stats.textContent = '';
@@ -1194,6 +1420,17 @@
       });
       document.getElementById('btnReloadOrders').addEventListener('click', function () {
         loadAdminAll().then(function () { showToast('주문 새로고침 완료'); });
+      });
+      // [v7.1] 고객별 묶음 정산 · 정산 복사 버튼
+      document.getElementById('adminGroupsList').addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-copy-group]');
+        if (!btn) return;
+        const idx = Number(btn.getAttribute('data-copy-group'));
+        const g = lastOrderGroups[idx];
+        if (!g) return;
+        copyText(groupSettlementMessage(g)).then(function (ok) {
+          showToast(ok ? '묶음 정산 안내문 복사 완료!' : '복사에 실패했습니다.');
+        });
       });
       document.getElementById('btnCopySummary').addEventListener('click', function () {
         const items = aggregateOrderItems();
