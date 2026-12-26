@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 쇼핑백라이브 주문 및 관리자 시스템 v5 (GitHub Pages · 실시간 products.json 연동) -->
+<!-- 쇼핑백라이브 주문 및 관리자 시스템 v6 (GitHub Pages + Supabase 실시간 DB) -->
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -8,6 +8,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>쇼핑백라이브 주문하기</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Supabase JS SDK: 상품 변경 Realtime 구독용 (로드 실패해도 30초 자동 새로고침으로 동작) -->
+  <script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onload="window.__onSupabaseSdkLoaded && window.__onSupabaseSdkLoaded()"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
   <script>
     tailwind.config = {
@@ -121,10 +123,10 @@
     <section id="adminTabProducts" class="space-y-3">
       <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-2.5">
         <div>
-          <h2 class="text-sm sm:text-base font-extrabold text-gray-900">실시간 상품 데이터 (products.json)</h2>
+          <h2 class="text-sm sm:text-base font-extrabold text-gray-900">실시간 상품 데이터 (Supabase DB)</h2>
           <p class="text-[11px] sm:text-xs text-gray-500 mt-0.5">
-            상품 가격·재고·품절·사진은 <span class="font-bold text-deepgreen">products.json</span> 파일을 바꿔 올리면 모든 손님 화면에 바로 반영됩니다.
-            아래에서 고친 내용은 <span class="font-bold text-deepgreen">이 기기에만</span> 임시 저장되어 내 화면에만 보입니다.
+            상품 가격·재고·품절·사진을 바꾸면 <span class="font-bold text-deepgreen">Supabase 데이터베이스</span>에 즉시 저장되고 모든 손님 화면에 실시간 반영됩니다.
+            손님 주문은 [주문 접수하기]를 누르면 자동으로 DB에 저장됩니다.
           </p>
         </div>
         <div class="flex gap-2">
@@ -270,7 +272,7 @@
       <div class="pt-3 border-t border-gray-200 space-y-2">
         <div id="statementTotalBox" class="bg-emerald-50 rounded-2xl p-3 text-xs space-y-1"></div>
         <button type="button" id="btnSubmitOrder" class="hidden w-full py-3 rounded-2xl bg-deepgreen hover:bg-deepgreen-dark text-white text-sm font-extrabold transition">주문 접수하기</button>
-        <button type="button" id="btnCopyMyStatement" class="w-full py-3 rounded-2xl bg-deepgreen hover:bg-deepgreen-dark text-white text-sm font-extrabold transition">
+        <button type="button" id="btnCopyMyStatement" class="w-full py-3 rounded-2xl bg-white border border-deepgreen text-deepgreen hover:bg-emerald-50 text-sm font-extrabold transition">
           주문서 복사하기 (카톡·문자에 붙여넣기)
         </button>
         <a id="btnSendSms" href="#" class="hidden w-full py-3 rounded-2xl bg-white border border-deepgreen text-deepgreen hover:bg-emerald-50 text-sm font-extrabold transition text-center">
@@ -336,7 +338,7 @@
               <input id="editProdImgUrl" type="text" placeholder="또는 사진 URL (https://...)" class="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-xl" />
             </div>
           </div>
-          <p class="text-[10px] text-gray-400">사진 파일은 자동으로 작게 압축해 이 기기에만 저장됩니다. (모든 손님 반영은 products.json·images 폴더에 올려 주세요)</p>
+          <p class="text-[10px] text-gray-400">사진 파일은 자동으로 작게 압축해 Supabase DB에 저장되고 모든 손님 화면에 바로 반영됩니다.</p>
         </div>
       </div>
       <div class="flex gap-2 pt-1">
@@ -372,13 +374,18 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 주문 시스템 v5 (GitHub Pages · 실시간 products.json 연동)
-    //  - 상품 544개 + 사진 327개: 페이지를 열 때마다 ./products.json 을 새로 불러옴
-    //  - 주문 저장 API 설정 슬롯: window.ORDER_API_URL
-    //    (비워 두면 장바구니 → 주문서 복사 → 카톡·문자 보내기 방식으로 동작)
-    //    (Firebase / Supabase / Apps Script 주소를 넣으면 그 주소로 주문 JSON 을 POST)
+    //  쇼핑백라이브 주문 시스템 v6 (GitHub Pages + Supabase 실시간 DB)
+    //  - 상품: Supabase products 테이블 실시간 조회 (실패 시 ./products.json 대체)
+    //  - 주문 접수: submit_order RPC → orders 테이블 저장 + YYYYMMDD-NNN 주문번호 발급
+    //  - 관리자: 로고 5회 터치 → PIN 검증(admin_* RPC) → 상품·주문·설정 실시간 반영
+    //    · anon 키로는 orders/settings 직접 조회 불가 (DB RLS + RPC 전용)
     // =====================================================================
-    window.ORDER_API_URL = '';
+    window.SUPABASE_URL = 'https://fwtdkszceklibgxdvcbd.supabase.co';
+    window.SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ3dGRrc3pjZWtsaWJneGR2Y2JkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgyODczMTYsImV4cCI6MjExMzg2MzMxNn0.ufpN3z0LDbjE3OMywCIbxdaClRDwjbjilHYf-TOI7Uw';
+
+    const SUPA_URL = String(window.SUPABASE_URL || '').replace(/\/+$/, '');
+    const SUPA_KEY = String(window.SUPABASE_ANON_KEY || '');
+    const SUPA_ENABLED = !!(SUPA_URL && SUPA_KEY);
 
     const LS_DELIVERY_KEY = 'shoppingbag_live_delivery_v5';
     const LS_CART_KEY = 'shoppingbag_live_cart_v5';
@@ -485,7 +492,7 @@
       return raw;
     }
 
-    /** products.json 상품 1개를 화면용으로 정리 (id → row) */
+    /** 상품 1개를 화면용으로 정리: Supabase(snake_case) · products.json 모두 지원 */
     function normalizePublicProduct(p) {
       const o = Object.assign({}, p);
       o.row = (o.id !== undefined && o.id !== null && o.id !== '') ? Number(o.id) : Number(o.row);
@@ -494,13 +501,47 @@
       o.price = Number(o.price) || 0;
       o.stock = (o.stock === undefined) ? null : o.stock;
       o.visible = (o.visible === undefined) ? true : !!o.visible;
-      o.soldOutFlag = !!(o.soldOut || o.soldOutFlag);
+      o.soldOutFlag = !!(o.soldOut || o.soldOutFlag || o.sold_out);
       o.soldOut = o.soldOutFlag;
       o.image = String(o.image || o.photoUrl || '').trim();
       return o;
     }
 
-    function fetchProductsJson() {
+    // =====================================================================
+    //  Supabase 연결 (REST · anon public key)
+    // =====================================================================
+    function supaHeaders() {
+      return {
+        'apikey': SUPA_KEY,
+        'Authorization': 'Bearer ' + SUPA_KEY,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      };
+    }
+
+    /** Supabase RPC 호출 (오류 시 DB가 던진 한국어 메시지를 그대로 Error 로) */
+    function supaRpc(fnName, body) {
+      if (!SUPA_ENABLED) return Promise.reject(new Error('Supabase 연결 정보가 없습니다.'));
+      return fetch(SUPA_URL + '/rest/v1/rpc/' + fnName, {
+        method: 'POST',
+        headers: supaHeaders(),
+        body: JSON.stringify(body || {})
+      }).then(function (res) {
+        return res.text().then(function (txt) {
+          let data = null;
+          try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+          if (!res.ok) {
+            const msg = (data && (data.message || data.error || data.msg)) || ('요청에 실패했습니다. (' + res.status + ')');
+            const err = new Error(msg);
+            err.status = res.status;
+            throw err;
+          }
+          return data;
+        });
+      });
+    }
+
+    function fetchProductsFromJson() {
       return fetch('./products.json?t=' + Date.now(), { cache: 'no-store' }).then(function (res) {
         if (!res.ok) throw new Error('products.json 을 불러오지 못했습니다. (' + res.status + ')');
         return res.json();
@@ -511,218 +552,250 @@
       });
     }
 
+    /** 손님용 상품 목록: Supabase products(보이는 상품만, RLS) 실시간 조회 → 실패 시 products.json 대체 */
+    function fetchPublicProducts() {
+      if (!SUPA_ENABLED) return fetchProductsFromJson();
+      const q = '/rest/v1/products?select=id,barcode,name,price,stock,visible,sold_out,image,updated_at&visible=eq.true&order=id.asc';
+      return fetch(SUPA_URL + q, {
+        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Accept': 'application/json' },
+        cache: 'no-store'
+      }).then(function (res) {
+        if (!res.ok) throw new Error('상품 조회 실패 (' + res.status + ')');
+        return res.json();
+      }).then(function (arr) {
+        if (!Array.isArray(arr) || !arr.length) throw new Error('상품이 없습니다.');
+        return arr.map(normalizePublicProduct);
+      }).catch(function (err) {
+        return fetchProductsFromJson().catch(function () { throw err; });
+      });
+    }
+
+    function mapDbSettings(s) {
+      const o = {};
+      if (!s || typeof s !== 'object') return o;
+      if (s.brandName !== undefined) o.brandName = String(s.brandName || '쇼핑백라이브');
+      if (s.notice !== undefined) o.notice = String(s.notice || '');
+      if (s.shippingFee !== undefined) o.shippingFee = Number(s.shippingFee) || 0;
+      if (s.freeShippingThreshold !== undefined) o.freeShippingThreshold = Number(s.freeShippingThreshold) || 0;
+      if (s.bankInfo !== undefined) o.bankInfo = String(s.bankInfo || '');
+      return o;
+    }
+
+    /** 공개 설정: get_public_settings RPC (adminPin 제외) */
+    function fetchPublicSettings() {
+      if (!SUPA_ENABLED) return Promise.resolve(state.settings);
+      return supaRpc('get_public_settings', {}).then(function (s) {
+        return Object.assign({}, state.settings, mapDbSettings(s));
+      }).catch(function () { return state.settings; });
+    }
+
     // ---------- 이 기기(localStorage) 저장 도우미 ----------
     function loadSettingsLS() {
       const saved = readJsonLS(LS_SETTINGS_KEY);
       return Object.assign({}, DEFAULT_SETTINGS, saved || {});
     }
-    function saveSettingsLS() { writeJsonLS(LS_SETTINGS_KEY, state.settings); }
     function loadLocalOrders() { const a = readJsonLS(LS_ORDERS_KEY); return Array.isArray(a) ? a : []; }
     function saveLocalOrders(a) { writeJsonLS(LS_ORDERS_KEY, a); }
-    function loadOverrides() {
-      const o = readJsonLS(LS_OVERRIDES_KEY);
-      return { edited: (o && o.edited) || {}, added: (o && Array.isArray(o.added)) ? o.added : [], deleted: (o && Array.isArray(o.deleted)) ? o.deleted : [] };
-    }
-    function saveOverrides(o) { writeJsonLS(LS_OVERRIDES_KEY, o); }
-    function serializeProduct(p) {
-      const sold = !!(p.soldOutFlag || p.soldOut);
-      return {
-        row: Number(p.row), id: Number(p.row), barcode: p.barcode || '', name: p.name || '',
-        price: Number(p.price) || 0, stock: (p.stock === undefined ? null : p.stock),
-        visible: p.visible !== false, soldOut: sold, soldOutFlag: sold, image: p.image || ''
-      };
-    }
-    function applyOverrides(list) {
-      const ov = loadOverrides();
-      const del = {};
-      ov.deleted.forEach(function (r) { del[String(Number(r))] = true; });
-      const out = [];
-      list.forEach(function (p) {
-        const key = String(Number(p.row));
-        if (del[key]) return;
-        if (ov.edited[key]) {
-          const e = Object.assign({}, ov.edited[key]);
-          delete e.row; delete e.id;
-          Object.assign(p, e);
-          p.soldOutFlag = !!(p.soldOut || p.soldOutFlag);
-          p.soldOut = p.soldOutFlag;
-        }
-        out.push(p);
-      });
-      ov.added.forEach(function (a) {
-        const key = String(Number(a.row));
-        if (del[key]) return;
-        const p = normalizePublicProduct(a);
-        const e = ov.edited[key];
-        if (e) { const c = Object.assign({}, e); delete c.row; delete c.id; Object.assign(p, c); p.soldOutFlag = !!(p.soldOut || p.soldOutFlag); p.soldOut = p.soldOutFlag; }
-        out.push(p);
-      });
-      return out;
-    }
-    function rememberOverride(p) {
-      const ov = loadOverrides();
-      const key = String(Number(p.row));
-      ov.edited[key] = serializeProduct(p);
-      saveOverrides(ov);
-    }
-    function makeOrderNo() {
-      const d = new Date();
-      const p2 = function (n) { return String(n).padStart(2, '0'); };
-      return 'GS' + String(d.getFullYear()).slice(2) + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + String(Math.floor(Math.random() * 90) + 10);
-    }
     function getLocalMyOrders(name, phone) {
       return loadLocalOrders().filter(function (o) { return o.name === name && o.phone === phone; });
     }
 
-    /** 주문 저장: window.ORDER_API_URL 이 있으면 서버로 POST, 없으면 이 기기에 저장 */
-    function submitOrderToApiOrLocal(payload) {
-      const totals = computeCartTotals();
-      const itemsText = state.cart.map(function (c) {
-        const p = getProductByRow(c.row);
-        const nm = p ? p.name : c.name;
-        const pr = p ? p.price : c.price;
-        return nm + ' × ' + c.qty + ' (' + formatWon(pr) + ')';
-      }).join('\n');
-      const order = {
-        orderNo: makeOrderNo(),
-        dateTime: new Date().toLocaleString('ko-KR'),
-        name: payload.name,
+    // ---------- 주문 접수 (submit_order RPC: DB가 실제 가격·품절·배송비로 재계산 후 저장) ----------
+    function supaSubmitOrder(payload) {
+      const items = (payload.items || []).map(function (it) {
+        return { id: Number(it.row !== undefined ? it.row : it.id), qty: Number(it.qty) || 0 };
+      });
+      const address = (payload.address || '') + (payload.detail ? ' ' + payload.detail : '');
+      const p_order = {
+        customer_name: payload.name || '',
         nickname: payload.nickname || '',
-        phone: payload.phone,
-        address: payload.address + (payload.detail ? ' ' + payload.detail : ''),
-        detail: payload.detail || '',
-        tag: payload.tag || '',
-        items: payload.items || [],
-        itemsText: itemsText,
-        qty: totals.qty,
-        subtotal: totals.sub,
-        shipping: totals.ship,
-        total: totals.total,
-        paid: 'N',
-        memo: payload.memo || ''
+        phone: payload.phone || '',
+        address: address,
+        memo: payload.memo || '',
+        items: items
       };
-      const apiUrl = String(window.ORDER_API_URL || '').trim();
-      if (apiUrl) {
-        return fetch(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.assign({ action: 'submitOrder' }, payload, {
-            itemsText: order.itemsText, qty: order.qty, subtotal: order.subtotal, shipping: order.shipping, total: order.total
-          }))
-        }).then(function (res) {
-          if (!res.ok) throw new Error('주문 서버 응답 오류 (' + res.status + ')');
-          return res.json().catch(function () { return {}; });
-        }).then(function (res) {
-          if (res && res.ok === false) throw new Error(res.error || '주문 접수에 실패했습니다.');
-          order.orderNo = (res && res.orderNo) ? res.orderNo : order.orderNo;
-          const orders = loadLocalOrders();
-          orders.push(order);
-          saveLocalOrders(orders);
-          return { ok: true, orderNo: order.orderNo };
-        });
-      }
-      const orders = loadLocalOrders();
-      orders.push(order);
-      saveLocalOrders(orders);
-      return { ok: true, orderNo: order.orderNo };
-    }
-
-    // ---------- 관리자 로컬 동작 (GitHub Pages 정적판: 이 기기에만 저장) ----------
-    function adminPinOk(pin) { return String(pin) === String(state.settings.adminPw || '1234'); }
-    function adminLocalSave(payload) {
-      const p = state.products.find(function (x) { return x.row === Number(payload.row); });
-      if (!p) return { ok: false, error: '상품을 찾을 수 없습니다.' };
-      p.barcode = String(payload.barcode || '').trim();
-      p.name = String(payload.name || '').trim();
-      p.price = Math.max(0, Number(payload.price) || 0);
-      p.stock = (payload.stock === '' || payload.stock === null || payload.stock === undefined) ? null : (Number(payload.stock) || 0);
-      p.visible = payload.visible !== false;
-      p.soldOutFlag = !!payload.soldOutFlag;
-      p.soldOut = p.soldOutFlag;
-      p.image = String(payload.photoUrl || '').trim();
-      rememberOverride(p);
-      return { ok: true };
-    }
-    function adminLocalAdd(payload) {
-      let maxRow = 0;
-      state.products.forEach(function (p) { if (Number(p.row) > maxRow) maxRow = Number(p.row); });
-      const row = maxRow + 1;
-      const p = normalizePublicProduct({
-        id: row, barcode: String(payload.barcode || '').trim(), name: String(payload.name || '').trim(),
-        price: Number(payload.price) || 0,
-        stock: (payload.stock === '' || payload.stock === null || payload.stock === undefined) ? null : (Number(payload.stock) || 0),
-        visible: true, soldOut: !!payload.soldOutFlag, image: String(payload.photoUrl || '').trim()
-      });
-      state.products.push(p);
-      const ov = loadOverrides();
-      ov.added.push(serializeProduct(p));
-      saveOverrides(ov);
-      return { ok: true, row: row };
-    }
-    function adminLocalDelete(payload) {
-      const row = Number(payload && payload.row);
-      state.products = state.products.filter(function (p) { return p.row !== row; });
-      const ov = loadOverrides();
-      ov.added = ov.added.filter(function (a) { return Number(a.row) !== row; });
-      delete ov.edited[String(row)];
-      if (ov.deleted.indexOf(row) < 0) ov.deleted.push(row);
-      saveOverrides(ov);
-      return { ok: true };
-    }
-    function adminLocalTogglePaid(orderNo) {
-      const orders = loadLocalOrders();
-      let paid = null;
-      orders.forEach(function (o) {
-        if (o.orderNo === orderNo) { o.paid = (o.paid === 'Y') ? 'N' : 'Y'; paid = o.paid; }
-      });
-      if (!paid) return { ok: false, error: '주문을 찾을 수 없습니다.' };
-      saveLocalOrders(orders);
-      return { ok: true, paid: paid };
-    }
-    function adminLocalSaveSettings(payload) {
-      state.settings.brandName = String(payload.brandName || '쇼핑백라이브');
-      state.settings.notice = String(payload.notice || '');
-      state.settings.shippingFee = Math.max(0, Number(payload.shippingFee) || 0);
-      state.settings.freeShippingThreshold = Math.max(0, Number(payload.freeShippingThreshold) || 0);
-      state.settings.bankInfo = String(payload.bankInfo || '');
-      if (payload.adminPin) state.settings.adminPw = String(payload.adminPin);
-      saveSettingsLS();
-      return { ok: true, settings: state.settings };
-    }
-
-    function localApi(fnName, args) {
-      if (fnName === 'getPublicData') {
-        return fetchProductsJson().then(function (list) { return { ok: true, products: list, settings: state.settings }; });
-      }
-      if (fnName === 'submitOrder') return submitOrderToApiOrLocal(args[0]);
-      if (fnName === 'getMyOrders') return { ok: true, orders: getLocalMyOrders(args[0], args[1]) };
-      if (fnName === 'adminVerify') return adminPinOk(args[0]) ? { ok: true } : { ok: false, error: '비밀번호가 일치하지 않습니다.' };
-      if (fnName === 'adminGetAll') {
-        if (!adminPinOk(args[0])) return { ok: false, error: '관리자 비밀번호가 일치하지 않습니다.' };
-        return {
-          ok: true,
-          products: state.products.map(function (p) {
-            return { row: p.row, barcode: p.barcode || '', name: p.name, cost: '', price: p.price, stock: p.stock, visible: p.visible !== false, soldOutFlag: !!(p.soldOutFlag || p.soldOut), photoUrl: p.image || '' };
-          }),
-          orders: loadLocalOrders(),
-          settings: state.settings
+      return supaRpc('submit_order', { p_order: p_order }).then(function (res) {
+        if (!res || res.ok === false) throw new Error((res && (res.error || res.message)) || '주문 접수에 실패했습니다.');
+        const resItems = Array.isArray(res.items) ? res.items : [];
+        const itemsText = resItems.map(function (it) {
+          return it.name + ' × ' + it.qty + ' (' + formatWon(it.price) + ')';
+        }).join('\n');
+        const order = {
+          orderNo: res.orderNo,
+          dateTime: new Date(res.createdAt || Date.now()).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }),
+          name: payload.name,
+          nickname: payload.nickname || '',
+          phone: payload.phone,
+          address: address,
+          detail: payload.detail || '',
+          tag: payload.tag || '',
+          items: resItems,
+          itemsText: itemsText,
+          qty: Number(res.totalQty) || 0,
+          subtotal: Number(res.itemsTotal) || 0,
+          shipping: Number(res.shippingFee) || 0,
+          total: Number(res.grandTotal) || 0,
+          paid: 'N',
+          memo: payload.memo || ''
         };
-      }
-      if (fnName === 'adminSaveProduct') return adminPinOk(args[0]) ? adminLocalSave(args[1]) : { ok: false, error: '관리자 비밀번호가 일치하지 않습니다.' };
-      if (fnName === 'adminAddProduct') return adminPinOk(args[0]) ? adminLocalAdd(args[1]) : { ok: false, error: '관리자 비밀번호가 일치하지 않습니다.' };
-      if (fnName === 'adminDeleteProduct') return adminPinOk(args[0]) ? adminLocalDelete(args[1]) : { ok: false, error: '관리자 비밀번호가 일치하지 않습니다.' };
-      if (fnName === 'adminTogglePaid') return adminPinOk(args[0]) ? adminLocalTogglePaid(args[1]) : { ok: false, error: '관리자 비밀번호가 일치하지 않습니다.' };
-      if (fnName === 'adminSaveSettings') return adminPinOk(args[0]) ? adminLocalSaveSettings(args[1]) : { ok: false, error: '관리자 비밀번호가 일치하지 않습니다.' };
-      return { ok: false, error: '지원하지 않는 요청입니다: ' + fnName };
+        // 이 기기에 내 주문 기록 저장 (내 주문내역·정산서 표시용. 전체 주문은 DB에만 안전하게 저장)
+        const orders = loadLocalOrders();
+        orders.push(order);
+        saveLocalOrders(orders);
+        state.myOrders = getLocalMyOrders(payload.name, payload.phone);
+        return { ok: true, orderNo: res.orderNo, order: order };
+      });
     }
 
-    /** (기존 Apps Script 호출 자리를 대체) GitHub Pages·localStorage 에서 동작하는 로컬 호출 */
+    // ---------- 관리자 (admin_* RPC · PIN 검증은 DB에서) ----------
+    function mapAdminProduct(p) {
+      const out = Object.assign({}, p);
+      out.row = (p.row !== undefined && p.row !== null) ? Number(p.row) : Number(p.id);
+      out.id = out.row;
+      out.barcode = p.barcode || '';
+      out.name = String(p.name || '');
+      out.price = Number(p.price) || 0;
+      out.stock = (p.stock === undefined) ? null : p.stock;
+      out.visible = p.visible !== false;
+      out.soldOutFlag = !!(p.soldOutFlag !== undefined ? p.soldOutFlag : (p.soldOut !== undefined ? p.soldOut : p.sold_out));
+      out.soldOut = out.soldOutFlag;
+      out.photoUrl = p.photoUrl || p.image || '';
+      out.image = out.photoUrl;
+      return out;
+    }
+    function mapAdminOrder(o) {
+      const items = Array.isArray(o.items) ? o.items : [];
+      const itemsText = items.length
+        ? items.map(function (it) { return it.name + ' × ' + it.qty + ' (' + formatWon(it.price) + ')'; }).join('\n')
+        : String(o.itemsText || '');
+      const dt = o.createdAt ? new Date(o.createdAt) : null;
+      return {
+        id: Number(o.id) || 0,
+        orderNo: o.orderNo || o.order_no || '',
+        dateTime: dt ? dt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : String(o.dateTime || ''),
+        name: o.customerName || o.name || '',
+        nickname: o.nickname || '',
+        phone: o.phone || '',
+        address: o.address || '',
+        items: items,
+        itemsText: itemsText,
+        qty: Number(o.totalQty !== undefined ? o.totalQty : o.qty) || 0,
+        subtotal: Number(o.itemsTotal !== undefined ? o.itemsTotal : o.subtotal) || 0,
+        shipping: Number(o.shippingFee !== undefined ? o.shippingFee : o.shipping) || 0,
+        total: Number(o.grandTotal !== undefined ? o.grandTotal : o.total) || 0,
+        paid: (o.paid === true || o.paid === 'Y') ? 'Y' : 'N',
+        memo: o.memo || ''
+      };
+    }
+    function mapAdminAll(res) {
+      if (!res || res.ok === false) return { ok: false, error: (res && res.error) || '관리자 데이터를 불러오지 못했습니다.' };
+      const st = (res.settings && typeof res.settings === 'object') ? res.settings : {};
+      return {
+        ok: true,
+        products: (res.products || []).map(mapAdminProduct),
+        orders: (res.orders || []).map(mapAdminOrder),
+        settings: Object.assign({}, mapDbSettings(st), { adminPw: st.adminPin || '' })
+      };
+    }
+    function toDbProductPayload(payload) {
+      const rawId = (payload.id !== undefined && payload.id !== null && payload.id !== '') ? payload.id : payload.row;
+      let pid = null;
+      if (rawId !== '' && rawId !== null && rawId !== undefined) {
+        const n = Number(rawId);
+        if (isFinite(n) && n > 0) pid = n;
+      }
+      let stock = payload.stock;
+      if (stock === '' || stock === null || stock === undefined) stock = null;
+      else stock = Math.max(0, Math.round(Number(stock) || 0));
+      return {
+        id: pid,
+        barcode: String(payload.barcode || '').trim(),
+        name: String(payload.name || '').trim(),
+        price: Math.max(0, Math.round(Number(payload.price) || 0)),
+        stock: stock,
+        visible: payload.visible !== false,
+        soldOut: !!(payload.soldOutFlag !== undefined ? payload.soldOutFlag : payload.soldOut),
+        image: String(payload.image !== undefined ? payload.image : (payload.photoUrl || '')).trim()
+      };
+    }
+
+    /** 화면 코드가 부르는 이름(serverCall) 그대로 Supabase RPC 로 연결 */
     function serverCall(fnName) {
       const args = Array.prototype.slice.call(arguments, 1);
-      return new Promise(function (resolve) {
-        try { resolve(localApi(fnName, args)); }
-        catch (err) { resolve({ ok: false, error: (err && err.message) ? err.message : String(err) }); }
-      });
+      const fail = function (p) {
+        return Promise.resolve(p).catch(function (err) {
+          return { ok: false, error: (err && err.message) ? err.message : String(err) };
+        });
+      };
+      try {
+        if (fnName === 'getPublicData') {
+          return fail(Promise.all([fetchPublicProducts(), fetchPublicSettings()]).then(function (a) {
+            return { ok: true, products: a[0], settings: a[1] };
+          }));
+        }
+        if (fnName === 'submitOrder') {
+          if (!SUPA_ENABLED) return Promise.resolve({ ok: false, error: '주문 저장 서버(Supabase)가 연결되지 않았습니다.' });
+          return fail(supaSubmitOrder(args[0]));
+        }
+        if (fnName === 'getMyOrders') {
+          return Promise.resolve({ ok: true, orders: getLocalMyOrders(args[0], args[1]) });
+        }
+        if (fnName === 'adminVerify') {
+          const pin = String(args[0] || '');
+          return fail(supaRpc('admin_get_all', { p_pin: pin }).then(function (res) {
+            state._preloadedAdmin = { pin: pin, res: res };
+            return { ok: true };
+          }));
+        }
+        if (fnName === 'adminGetAll') {
+          const pin = String(args[0] || '');
+          if (state._preloadedAdmin && state._preloadedAdmin.pin === pin) {
+            const pre = state._preloadedAdmin;
+            state._preloadedAdmin = null;
+            return Promise.resolve(mapAdminAll(pre.res));
+          }
+          return fail(supaRpc('admin_get_all', { p_pin: pin }).then(mapAdminAll));
+        }
+        if (fnName === 'adminSaveProduct' || fnName === 'adminAddProduct') {
+          return fail(supaRpc('admin_save_product', {
+            p_pin: String(args[0] || ''),
+            p_product: toDbProductPayload(args[1] || {})
+          }).then(function (res) { return { ok: true, id: res && res.id }; }));
+        }
+        if (fnName === 'adminDeleteProduct') {
+          const payload = args[1] || {};
+          const raw = (payload !== null && typeof payload === 'object')
+            ? ((payload.row !== undefined && payload.row !== null && payload.row !== '') ? payload.row : (payload.id !== undefined ? payload.id : payload))
+            : payload;
+          return fail(supaRpc('admin_delete_product', {
+            p_pin: String(args[0] || ''),
+            p_id: Number(raw)
+          }).then(function (res) { return { ok: true, id: res && res.id }; }));
+        }
+        if (fnName === 'adminTogglePaid') {
+          const orderNo = args[1];
+          const ord = state.adminOrders.find(function (o) { return o.orderNo === orderNo; });
+          if (!ord || !ord.id) return Promise.resolve({ ok: false, error: '주문을 찾을 수 없습니다.' });
+          return fail(supaRpc('admin_toggle_paid', {
+            p_pin: String(args[0] || ''),
+            p_order_id: Number(ord.id)
+          }).then(function (res) {
+            return { ok: true, id: res && res.id, paid: (res && res.paid) ? 'Y' : 'N' };
+          }));
+        }
+        if (fnName === 'adminSaveSettings') {
+          return fail(supaRpc('admin_save_settings', {
+            p_pin: String(args[0] || ''),
+            p_settings: args[1] || {}
+          }).then(function (res) {
+            const st = (res && res.settings) || {};
+            return { ok: true, settings: Object.assign({}, mapDbSettings(st), { adminPw: st.adminPin || '' }) };
+          }));
+        }
+        return Promise.resolve({ ok: false, error: '지원하지 않는 요청입니다: ' + fnName });
+      } catch (err) {
+        return Promise.resolve({ ok: false, error: (err && err.message) ? err.message : String(err) });
+      }
     }
 
     function copyText(text) {
@@ -1014,7 +1087,7 @@
 
       if (state.justSubmitted) {
         html += '<div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-xs text-emerald-900">' +
-          '주문이 접수되었습니다! 주문번호 <b>' + esc(state.justSubmitted) + '</b><br>아래 [접수된 내 주문]에서 확인하실 수 있어요.' +
+          '주문이 접수되었습니다! 주문번호 <b>' + esc(state.justSubmitted) + '</b><br>DB에 저장 완료 · 아래 [접수된 내 주문]에서 확인하실 수 있어요.' +
           '</div>';
       }
 
@@ -1087,7 +1160,7 @@
         }
         totalBox.innerHTML = tb;
         totalBox.classList.remove('hidden');
-        if (String(window.ORDER_API_URL || '').trim()) submitBtn.classList.remove('hidden');
+        if (SUPA_ENABLED) submitBtn.classList.remove('hidden');
         else submitBtn.classList.add('hidden');
         if (submitting) {
           submitBtn.disabled = true;
@@ -1270,9 +1343,9 @@
       return out;
     }
 
-    function loadAdminAll(enterAfter) {
+    function loadAdminAll(enterAfter, silent) {
       if (!state.adminPin) return Promise.resolve();
-      showToast('관리자 데이터 불러오는 중...');
+      if (!silent) showToast('관리자 데이터 불러오는 중...');
       return serverCall('adminGetAll', state.adminPin).then(function (res) {
         if (!res || !res.ok) {
           const msg = (res && res.error) || '관리자 데이터를 불러오지 못했습니다.';
@@ -1290,7 +1363,7 @@
           fillAdminSettings();
         }
       }).catch(function (err) {
-        showToast('오류: ' + (err && err.message ? err.message : err));
+        if (!silent) showToast('오류: ' + (err && err.message ? err.message : err));
       });
     }
 
@@ -1616,8 +1689,9 @@
     //  공개 데이터 새로고침
     // =====================================================================
     function refreshPublicQuiet(showMsg) {
-      return fetchProductsJson().then(function (list) {
-        state.products = applyOverrides(list);
+      return Promise.all([fetchPublicProducts(), fetchPublicSettings()]).then(function (arr) {
+        state.products = arr[0];
+        state.settings = arr[1];
         reconcileCart();
         renderCustomerHeader();
         renderProducts();
@@ -1631,8 +1705,9 @@
 
     function bootLoad() {
       showLoading('상품 목록을 불러오는 중...');
-      fetchProductsJson().then(function (list) {
-        state.products = applyOverrides(list);
+      Promise.all([fetchPublicProducts(), fetchPublicSettings()]).then(function (arr) {
+        state.products = arr[0];
+        state.settings = arr[1];
         reconcileCart();
         hideLoading();
         renderCustomerHeader();
@@ -1643,6 +1718,7 @@
         } else {
           loadMyOrders();
         }
+        setupRealtime();
       }).catch(function (err) {
         showLoadError(err);
       });
@@ -1882,6 +1958,22 @@
     // =====================================================================
     //  시작
     // =====================================================================
+    // ---------- Supabase Realtime: products 변경 시 손님 화면 즉시 반영 (폴링은 백업) ----------
+    function setupRealtime() {
+      if (!SUPA_ENABLED || !window.supabase || !window.supabase.createClient) return;
+      if (window.__sbChannel) return;
+      try {
+        window.__sbClient = window.supabase.createClient(SUPA_URL, SUPA_KEY);
+        window.__sbChannel = window.__sbClient
+          .channel('shoppingbag_products_live')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, function () {
+            refreshPublicQuiet(false);
+          })
+          .subscribe();
+      } catch (e) { /* 실패해도 30초 자동 새로고침이 대신 반영 */ }
+    }
+    window.__onSupabaseSdkLoaded = function () { setupRealtime(); };
+
     (function init() {
       state.settings = loadSettingsLS();
       state.delivery = readJsonLS(LS_DELIVERY_KEY);
@@ -1891,9 +1983,19 @@
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden && state.products.length) refreshPublicQuiet(false);
       });
+      // 30초마다 백업 자동 새로고침 (Realtime 구독이 끊겨도 최신 상태 유지)
       setInterval(function () {
         if (!document.hidden && state.products.length) refreshPublicQuiet(false);
-      }, 60000);
+      }, 30000);
+      // 관리자 화면이 열려 있으면 주문·상품 자동 최신화 (30초)
+      setInterval(function () {
+        if (document.hidden || !state.adminPin) return;
+        const av = document.getElementById('adminView');
+        if (!av || av.classList.contains('hidden')) return;
+        const pm = document.getElementById('productModal');
+        if (pm && !pm.classList.contains('hidden')) return;
+        loadAdminAll(false, true);
+      }, 30000);
       bootLoad();
     })();
   </script>
