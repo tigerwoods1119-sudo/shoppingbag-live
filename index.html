@@ -52,10 +52,10 @@
 </head>
 <body class="min-h-screen pb-24">
 
-  <!-- 상단 공통 헤더 (로고 5회 터치 시 관리자 모드 진입) -->
+  <!-- 상단 공통 헤더 (손님 전용 — 관리자 화면은 별도 주소 ./admin.html) -->
   <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200 shadow-sm">
     <div class="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
-      <div id="brandTapArea" class="flex flex-col cursor-pointer select-none min-w-0" title="관리자 진입: 5회 터치">
+      <div id="brandArea" class="flex flex-col select-none min-w-0">
         <div class="flex items-center gap-1.5">
           <h1 id="brandTitle" class="text-lg font-extrabold text-deepgreen tracking-tight truncate">쇼핑백라이브</h1>
           <span class="px-1.5 py-0.5 text-[10px] font-extrabold bg-red-600 text-white rounded tracking-wide shrink-0">LIVE</span>
@@ -65,9 +65,6 @@
       <div class="flex items-center gap-2 shrink-0">
         <button type="button" id="btnRefresh" class="px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 active:scale-95 transition">
           새로고침
-        </button>
-        <button type="button" id="btnExitAdmin" class="hidden px-3 py-1.5 text-xs font-bold rounded-lg bg-deepgreen text-white hover:bg-deepgreen-dark active:scale-95 transition">
-          손님 화면
         </button>
       </div>
     </div>
@@ -110,121 +107,6 @@
       </button>
     </div>
   </div>
-
-  <!-- 2. 숨겨진 관리자 모드 -->
-  <main id="adminView" class="hidden max-w-3xl mx-auto px-3 sm:px-4 pt-3 pb-16 space-y-3">
-    <div class="grid grid-cols-3 gap-1.5 bg-gray-200/80 p-1 rounded-2xl">
-      <button type="button" data-tab="products" class="admin-tab-btn py-2.5 text-xs sm:text-sm font-extrabold rounded-xl bg-deepgreen text-white shadow-sm transition">상품 관리</button>
-      <button type="button" data-tab="orders" class="admin-tab-btn py-2.5 text-xs sm:text-sm font-extrabold rounded-xl text-gray-700 hover:bg-white/60 transition">주문/정산 내역</button>
-      <button type="button" data-tab="settings" class="admin-tab-btn py-2.5 text-xs sm:text-sm font-extrabold rounded-xl text-gray-700 hover:bg-white/60 transition">설정</button>
-    </div>
-
-    <!-- 탭 1: 상품 관리 -->
-    <section id="adminTabProducts" class="space-y-3">
-      <!-- [v6.2 추가] 방송 시작 준비: 전체 숨김 · 전체 노출 -->
-      <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-2.5">
-        <div>
-          <h2 class="text-sm sm:text-base font-extrabold text-gray-900">방송 시작 준비</h2>
-          <p class="text-[11px] sm:text-xs text-gray-500 mt-0.5">버튼 한 번으로 모든 상품의 노출을 끄거나 다시 켤 수 있습니다. 상품 데이터는 지워지지 않습니다.</p>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" id="btnAdminHideAll" class="py-2.5 text-xs sm:text-sm font-extrabold rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition">전체 숨김 (방송 시작)</button>
-          <button type="button" id="btnAdminShowAll" class="py-2.5 text-xs sm:text-sm font-extrabold rounded-xl bg-deepgreen hover:bg-deepgreen-dark text-white transition">전체 노출</button>
-        </div>
-      </div>
-
-      <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-2.5">
-        <div>
-          <h2 class="text-sm sm:text-base font-extrabold text-gray-900">실시간 상품 데이터 (Supabase DB)</h2>
-          <p class="text-[11px] sm:text-xs text-gray-500 mt-0.5">
-            상품 가격·재고·품절·사진을 바꾸면 <span class="font-bold text-deepgreen">Supabase 데이터베이스</span>에 즉시 저장되고 모든 손님 화면에 실시간 반영됩니다.
-            손님 주문은 [주문 접수하기]를 누르면 자동으로 DB에 저장됩니다.
-          </p>
-        </div>
-        <div class="flex gap-2">
-          <button type="button" id="btnAdminReload" class="flex-1 py-2.5 text-xs font-extrabold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition">상품 새로고침</button>
-        </div>
-      </div>
-
-      <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm sm:text-base font-extrabold text-gray-900">등록 상품 목록 (<span id="adminProdCount">0</span>개)</h2>
-          <button type="button" id="btnAddProduct" class="px-3 py-1.5 text-xs font-extrabold rounded-xl bg-deepgreen text-white hover:bg-deepgreen-dark transition">+ 상품 추가</button>
-        </div>
-        <div class="flex items-center gap-2">
-          <input id="adminProdSearch" type="text" placeholder="상품명·바코드 검색..." class="flex-1 px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:outline-none focus:border-deepgreen" />
-          <span id="adminProdSearchCount" class="text-[11px] font-bold text-deepgreen shrink-0"></span>
-        </div>
-        <div class="overflow-x-auto scroll-thin -mx-4 px-4">
-          <table class="w-full text-xs text-left border-collapse min-w-[600px]">
-            <thead>
-              <tr class="border-b border-gray-200 text-gray-600 bg-gray-50">
-                <th class="py-2 px-2 text-center w-12">노출</th>
-                <th class="py-2 px-2 w-14 text-center">사진</th>
-                <th class="py-2 px-2">상품명</th>
-                <th class="py-2 px-2 w-24">판매가</th>
-                <th class="py-2 px-2 w-20">재고</th>
-                <th class="py-2 px-2 w-24 text-center">관리</th>
-              </tr>
-            </thead>
-            <tbody id="adminProdTbody" class="divide-y divide-gray-100"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- 탭 2: 주문/정산 내역 -->
-    <section id="adminTabOrders" class="hidden space-y-3">
-      <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="text-sm sm:text-base font-extrabold text-gray-900">손님별 주문/정산 내역</h2>
-            <p class="text-[11px] text-gray-500">성함/전화번호/주소 기준 그룹화 · 주문번호 최신순 · 입금확인 버튼으로 바로 처리</p>
-          </div>
-          <div class="flex gap-1.5">
-            <button type="button" id="btnCopySummary" class="px-3 py-2 text-xs font-extrabold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition">품목별 총계 복사</button>
-            <button type="button" id="btnReloadOrders" class="px-3 py-2 text-xs font-extrabold rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 transition">새로고침</button>
-          </div>
-        </div>
-        <div id="adminOrderStats" class="text-[11px] font-bold text-gray-500"></div>
-        <div id="adminOrdersList" class="space-y-3"></div>
-      </div>
-    </section>
-
-    <!-- 탭 3: 설정 -->
-    <section id="adminTabSettings" class="hidden space-y-3">
-      <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
-        <h2 class="text-sm sm:text-base font-extrabold text-gray-900">운영 설정</h2>
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">프로그램/상점 이름</label>
-          <input type="text" id="settingBrandName" placeholder="예: 쇼핑백라이브" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">방송 안내 문구 (상호 아래 표시)</label>
-          <input type="text" id="settingNotice" placeholder="예: 5만 원 이상 무료배송" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen" />
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1">기본 택배비 (원)</label>
-            <input type="number" id="settingShippingFee" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-gray-700 mb-1">무료배송 기준 금액 (원)</label>
-            <input type="number" id="settingFreeShipMin" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">입금 계좌 안내 (손님 정산서에 표시 · 비워 두면 숨김)</label>
-          <textarea id="settingBankInfo" rows="2" placeholder="예: 국민은행 000-000-000 홍길동 (쇼핑백라이브)" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen"></textarea>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">관리자 비밀번호 변경 (바꿀 때만 입력)</label>
-          <input type="password" id="settingAdminPw" placeholder="비워 두면 현재 비밀번호 그대로 유지" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen" />
-        </div>
-        <button type="button" id="btnSaveSettings" class="w-full py-3 rounded-xl bg-deepgreen hover:bg-deepgreen-dark text-white text-sm font-extrabold transition shadow-sm">설정 저장</button>
-      </div>
-    </section>
-  </main>
 
   <!-- 모달 1: 배송지 입력 -->
   <div id="deliveryModal" class="fixed inset-0 z-50 bg-black/60 hidden items-center justify-center p-4">
@@ -294,73 +176,7 @@
     </div>
   </div>
 
-  <!-- 모달 3: 관리자 비밀번호 인증 -->
-  <div id="adminAuthModal" class="fixed inset-0 z-50 bg-black/60 hidden items-center justify-center p-4">
-    <div class="bg-white w-full max-w-xs rounded-3xl p-5 shadow-2xl space-y-3">
-      <h3 class="text-base font-extrabold text-gray-900">관리자 인증</h3>
-      <input id="adminPwInput" type="password" placeholder="관리자 비밀번호" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-deepgreen" />
-      <div class="flex gap-2">
-        <button type="button" id="btnCancelAdminAuth" class="flex-1 py-2.5 text-xs font-bold rounded-xl bg-gray-100 text-gray-700">취소</button>
-        <button type="button" id="btnSubmitAdminAuth" class="flex-1 py-2.5 text-xs font-extrabold rounded-xl bg-deepgreen text-white">확인</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 모달 4: 상품 추가/수정 (사진 등록 미리보기 포함) -->
-  <div id="productModal" class="fixed inset-0 z-50 bg-black/60 hidden items-center justify-center p-4">
-    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-3 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 id="productModalTitle" class="text-base font-extrabold text-gray-900">상품 추가</h3>
-        <button type="button" id="btnCloseProductModal" class="w-8 h-8 rounded-full bg-gray-100 text-gray-600 font-bold">×</button>
-      </div>
-      <input type="hidden" id="editProdRow" />
-      <div class="space-y-2.5 text-xs">
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">바코드</label>
-          <input id="editProdBarcode" type="text" class="w-full px-3 py-2 text-sm border border-gray-300 rounded-xl" />
-        </div>
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">상품명 *</label>
-          <input id="editProdName" type="text" class="w-full px-3 py-2 text-sm border border-gray-300 rounded-xl" />
-        </div>
-        <div class="grid grid-cols-3 gap-2">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">입고가</label>
-            <input id="editProdCost" type="number" class="w-full px-2.5 py-2 text-sm border border-gray-300 rounded-xl" />
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">판매가 *</label>
-            <input id="editProdPrice" type="number" class="w-full px-2.5 py-2 text-sm border border-gray-300 rounded-xl" />
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">재고</label>
-            <input id="editProdStock" type="number" class="w-full px-2.5 py-2 text-sm border border-gray-300 rounded-xl" />
-          </div>
-        </div>
-        <label class="flex items-center gap-2 font-bold text-gray-700">
-          <input id="editProdSoldOut" type="checkbox" class="w-4 h-4 accent-red-600" />
-          <span>품절 처리 (손님 화면에 '품절'로 표시)</span>
-        </label>
-        <div class="space-y-1.5">
-          <label class="block font-bold text-gray-700">상품 대표사진 등록</label>
-          <div class="flex items-center gap-3">
-            <img id="editProdImgPreview" src="" alt="미리보기" class="w-16 h-16 rounded-xl object-cover border border-gray-200 bg-gray-100 shrink-0" />
-            <div class="flex-1 space-y-1.5">
-              <input id="editProdImgFile" type="file" accept="image/*" class="w-full text-xs border border-dashed border-gray-300 rounded-xl p-1.5 bg-gray-50" />
-              <input id="editProdImgUrl" type="text" placeholder="또는 사진 URL (https://...)" class="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-xl" />
-            </div>
-          </div>
-          <p class="text-[10px] text-gray-400">사진 파일은 자동으로 작게 압축해 Supabase DB에 저장되고 모든 손님 화면에 바로 반영됩니다.</p>
-        </div>
-      </div>
-      <div class="flex gap-2 pt-1">
-        <button type="button" id="btnDeleteProd" class="hidden px-4 py-2.5 text-xs font-extrabold rounded-xl bg-red-50 text-red-700 border border-red-200">삭제</button>
-        <button type="button" id="btnSaveProd" class="flex-1 py-2.5 text-xs font-extrabold rounded-xl bg-deepgreen text-white">저장</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 모달 5: 확인(예/아니오) -->
+  <!-- 모달 3: 확인(예/아니오) -->
   <div id="confirmModal" class="fixed inset-0 z-[65] bg-black/60 hidden items-center justify-center p-4">
     <div class="bg-white w-full max-w-xs rounded-3xl p-5 shadow-2xl space-y-3">
       <h3 class="text-base font-extrabold text-gray-900">확인</h3>
@@ -386,10 +202,11 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 주문 시스템 v6 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.3 (GitHub Pages + Supabase 실시간 DB)
     //  - 상품: Supabase products 테이블 실시간 조회 (실패 시 ./products.json 대체)
+    //    · 최근에 노출(체크)한 상품이 맨 위: updated_at 내림차순, 같으면 id 오름차순
     //  - 주문 접수: submit_order RPC → orders 테이블 저장 + YYYYMMDD-NNN 주문번호 발급
-    //  - 관리자: 로고 5회 터치 → PIN 검증(admin_* RPC) → 상품·주문·설정 실시간 반영
+    //  - 관리자 화면은 별도 주소(admin.html)로 분리 — 이 페이지에는 관리자 진입이 없습니다.
     //    · anon 키로는 orders/settings 직접 조회 불가 (DB RLS + RPC 전용)
     // =====================================================================
     window.SUPABASE_URL = 'https://fwtdkszceklibgxdvcbd.supabase.co';
@@ -410,8 +227,7 @@
       notice: '간식·건강식품·생활용품 실시간 주문',
       shippingFee: 4000,
       freeShippingThreshold: 50000,
-      bankInfo: '',
-      adminPw: '1234'
+      bankInfo: ''
     };
 
     let state = {
@@ -420,21 +236,13 @@
       cart: [],
       myOrders: [],
       delivery: null,
-      adminPin: null,
-      adminProducts: [],
-      adminOrders: [],
-      adminSettings: null,
       justSubmitted: ''
     };
 
     let viewMode = 'list';
     let selectedTag = '우리집';
-    let tapCount = 0;
-    let tapTimer = null;
     let statementOpen = false;
     let submitting = false;
-    let pendingModalImage = '';
-    let adminProdKeyword = '';
     let confirmResolve = null;
 
     const FALLBACK_IMG = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(
@@ -516,7 +324,26 @@
       o.soldOutFlag = !!(o.soldOut || o.soldOutFlag || o.sold_out);
       o.soldOut = o.soldOutFlag;
       o.image = String(o.image || o.photoUrl || '').trim();
+      o.updated_at = String(o.updated_at || o.updatedAt || '');
       return o;
+    }
+
+    /** 손님 화면 노출 순서: 최근에 노출(체크)한 상품이 맨 위
+     *  (updated_at 내림차순, updated_at 이 같거나 없으면 id 오름차순) */
+    function parseUpdatedAt(v) {
+      const s = String(v || '').trim();
+      if (!s) return 0;
+      let t = Date.parse(s);
+      if (isNaN(t)) t = Date.parse(s.replace(/(\.\d{3})\d+/, '$1')); // 마이크로초 ISO 문자열 대비
+      return isNaN(t) ? 0 : t;
+    }
+    function sortPublicProducts(list) {
+      return (list || []).slice().sort(function (a, b) {
+        const ta = parseUpdatedAt(a.updated_at || a.updatedAt);
+        const tb = parseUpdatedAt(b.updated_at || b.updatedAt);
+        if (tb !== ta) return tb - ta;
+        return (Number(a.row) || 0) - (Number(b.row) || 0);
+      });
     }
 
     // =====================================================================
@@ -560,14 +387,14 @@
       }).then(function (data) {
         const arr = Array.isArray(data) ? data : (data && Array.isArray(data.products) ? data.products : []);
         if (!arr.length) throw new Error('products.json 에 상품이 없습니다.');
-        return arr.map(normalizePublicProduct);
+        return sortPublicProducts(arr.map(normalizePublicProduct));
       });
     }
 
     /** 손님용 상품 목록: Supabase products(보이는 상품만, RLS) 실시간 조회 → 실패 시 products.json 대체 */
     function fetchPublicProducts() {
       if (!SUPA_ENABLED) return fetchProductsFromJson();
-      const q = '/rest/v1/products?select=id,barcode,name,price,stock,visible,sold_out,image,updated_at&visible=eq.true&order=id.asc';
+      const q = '/rest/v1/products?select=id,barcode,name,price,stock,visible,sold_out,image,updated_at&visible=eq.true&order=updated_at.desc,id.asc';
       return fetch(SUPA_URL + q, {
         headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Accept': 'application/json' },
         cache: 'no-store'
@@ -576,7 +403,7 @@
         return res.json();
       }).then(function (arr) {
         if (!Array.isArray(arr)) throw new Error('상품이 없습니다.');
-        return arr.map(normalizePublicProduct);
+        return sortPublicProducts(arr.map(normalizePublicProduct));
       }).catch(function (err) {
         return fetchProductsFromJson().catch(function () { throw err; });
       });
@@ -659,78 +486,6 @@
       });
     }
 
-    // ---------- 관리자 (admin_* RPC · PIN 검증은 DB에서) ----------
-    function mapAdminProduct(p) {
-      const out = Object.assign({}, p);
-      out.row = (p.row !== undefined && p.row !== null) ? Number(p.row) : Number(p.id);
-      out.id = out.row;
-      out.barcode = p.barcode || '';
-      out.name = String(p.name || '');
-      out.price = Number(p.price) || 0;
-      out.stock = (p.stock === undefined) ? null : p.stock;
-      out.visible = p.visible !== false;
-      out.soldOutFlag = !!(p.soldOutFlag !== undefined ? p.soldOutFlag : (p.soldOut !== undefined ? p.soldOut : p.sold_out));
-      out.soldOut = out.soldOutFlag;
-      out.photoUrl = p.photoUrl || p.image || '';
-      out.image = out.photoUrl;
-      return out;
-    }
-    function mapAdminOrder(o) {
-      const items = Array.isArray(o.items) ? o.items : [];
-      const itemsText = items.length
-        ? items.map(function (it) { return it.name + ' × ' + it.qty + ' (' + formatWon(it.price) + ')'; }).join('\n')
-        : String(o.itemsText || '');
-      const dt = o.createdAt ? new Date(o.createdAt) : null;
-      return {
-        id: Number(o.id) || 0,
-        orderNo: o.orderNo || o.order_no || '',
-        dateTime: dt ? dt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : String(o.dateTime || ''),
-        name: o.customerName || o.name || '',
-        nickname: o.nickname || '',
-        phone: o.phone || '',
-        address: o.address || '',
-        items: items,
-        itemsText: itemsText,
-        qty: Number(o.totalQty !== undefined ? o.totalQty : o.qty) || 0,
-        subtotal: Number(o.itemsTotal !== undefined ? o.itemsTotal : o.subtotal) || 0,
-        shipping: Number(o.shippingFee !== undefined ? o.shippingFee : o.shipping) || 0,
-        total: Number(o.grandTotal !== undefined ? o.grandTotal : o.total) || 0,
-        paid: (o.paid === true || o.paid === 'Y') ? 'Y' : 'N',
-        memo: o.memo || ''
-      };
-    }
-    function mapAdminAll(res) {
-      if (!res || res.ok === false) return { ok: false, error: (res && res.error) || '관리자 데이터를 불러오지 못했습니다.' };
-      const st = (res.settings && typeof res.settings === 'object') ? res.settings : {};
-      return {
-        ok: true,
-        products: (res.products || []).map(mapAdminProduct),
-        orders: (res.orders || []).map(mapAdminOrder),
-        settings: Object.assign({}, mapDbSettings(st), { adminPw: st.adminPin || '' })
-      };
-    }
-    function toDbProductPayload(payload) {
-      const rawId = (payload.id !== undefined && payload.id !== null && payload.id !== '') ? payload.id : payload.row;
-      let pid = null;
-      if (rawId !== '' && rawId !== null && rawId !== undefined) {
-        const n = Number(rawId);
-        if (isFinite(n) && n > 0) pid = n;
-      }
-      let stock = payload.stock;
-      if (stock === '' || stock === null || stock === undefined) stock = null;
-      else stock = Math.max(0, Math.round(Number(stock) || 0));
-      return {
-        id: pid,
-        barcode: String(payload.barcode || '').trim(),
-        name: String(payload.name || '').trim(),
-        price: Math.max(0, Math.round(Number(payload.price) || 0)),
-        stock: stock,
-        visible: payload.visible !== false,
-        soldOut: !!(payload.soldOutFlag !== undefined ? payload.soldOutFlag : payload.soldOut),
-        image: String(payload.image !== undefined ? payload.image : (payload.photoUrl || '')).trim()
-      };
-    }
-
     /** 화면 코드가 부르는 이름(serverCall) 그대로 Supabase RPC 로 연결 */
     function serverCall(fnName) {
       const args = Array.prototype.slice.call(arguments, 1);
@@ -751,64 +506,6 @@
         }
         if (fnName === 'getMyOrders') {
           return Promise.resolve({ ok: true, orders: getLocalMyOrders(args[0], args[1]) });
-        }
-        if (fnName === 'adminVerify') {
-          const pin = String(args[0] || '');
-          return fail(supaRpc('admin_get_all', { p_pin: pin }).then(function (res) {
-            state._preloadedAdmin = { pin: pin, res: res };
-            return { ok: true };
-          }));
-        }
-        if (fnName === 'adminGetAll') {
-          const pin = String(args[0] || '');
-          if (state._preloadedAdmin && state._preloadedAdmin.pin === pin) {
-            const pre = state._preloadedAdmin;
-            state._preloadedAdmin = null;
-            return Promise.resolve(mapAdminAll(pre.res));
-          }
-          return fail(supaRpc('admin_get_all', { p_pin: pin }).then(mapAdminAll));
-        }
-        if (fnName === 'adminSaveProduct' || fnName === 'adminAddProduct') {
-          return fail(supaRpc('admin_save_product', {
-            p_pin: String(args[0] || ''),
-            p_product: toDbProductPayload(args[1] || {})
-          }).then(function (res) { return { ok: true, id: res && res.id }; }));
-        }
-        if (fnName === 'adminDeleteProduct') {
-          const payload = args[1] || {};
-          const raw = (payload !== null && typeof payload === 'object')
-            ? ((payload.row !== undefined && payload.row !== null && payload.row !== '') ? payload.row : (payload.id !== undefined ? payload.id : payload))
-            : payload;
-          return fail(supaRpc('admin_delete_product', {
-            p_pin: String(args[0] || ''),
-            p_id: Number(raw)
-          }).then(function (res) { return { ok: true, id: res && res.id }; }));
-        }
-        if (fnName === 'adminTogglePaid') {
-          const orderNo = args[1];
-          const ord = state.adminOrders.find(function (o) { return o.orderNo === orderNo; });
-          if (!ord || !ord.id) return Promise.resolve({ ok: false, error: '주문을 찾을 수 없습니다.' });
-          return fail(supaRpc('admin_toggle_paid', {
-            p_pin: String(args[0] || ''),
-            p_order_id: Number(ord.id)
-          }).then(function (res) {
-            return { ok: true, id: res && res.id, paid: (res && res.paid) ? 'Y' : 'N' };
-          }));
-        }
-        if (fnName === 'adminSaveSettings') {
-          return fail(supaRpc('admin_save_settings', {
-            p_pin: String(args[0] || ''),
-            p_settings: args[1] || {}
-          }).then(function (res) {
-            const st = (res && res.settings) || {};
-            return { ok: true, settings: Object.assign({}, mapDbSettings(st), { adminPw: st.adminPin || '' }) };
-          }));
-        }
-        if (fnName === 'adminSetAllVisible') {
-          return fail(supaRpc('admin_set_all_visible', {
-            p_pin: String(args[0] || ''),
-            p_visible: !!args[1]
-          }).then(function (res) { return { ok: true, count: Number(res) || 0 }; }));
         }
         return Promise.resolve({ ok: false, error: '지원하지 않는 요청입니다: ' + fnName });
       } catch (err) {
@@ -928,7 +625,7 @@
     function renderProducts() {
       const container = document.getElementById('productContainer');
       const kw = (document.getElementById('searchInput').value || '').trim().toLowerCase();
-      const list = state.products.filter(function (p) {
+      const list = sortPublicProducts(state.products).filter(function (p) {
         if (p.visible === false) return false;
         if (!kw) return true;
         const nm = String(p.name || '').toLowerCase();
@@ -1353,385 +1050,6 @@
     }
 
     // =====================================================================
-    //  관리자 모드
-    // =====================================================================
-    function normalizeAdminProduct(p) {
-      const out = Object.assign({}, p);
-      out.image = p.photoUrl || p.image || '';
-      return out;
-    }
-
-    function loadAdminAll(enterAfter, silent) {
-      if (!state.adminPin) return Promise.resolve();
-      if (!silent) showToast('관리자 데이터 불러오는 중...');
-      return serverCall('adminGetAll', state.adminPin).then(function (res) {
-        if (!res || !res.ok) {
-          const msg = (res && res.error) || '관리자 데이터를 불러오지 못했습니다.';
-          showToast(msg);
-          if (msg.indexOf('비밀번호') >= 0) state.adminPin = null;
-          return;
-        }
-        state.adminProducts = (res.products || []).map(normalizeAdminProduct);
-        state.adminOrders = res.orders || [];
-        state.adminSettings = res.settings || {};
-        if (enterAfter) enterAdminMode();
-        else {
-          renderAdminProducts();
-          renderAdminOrders();
-          fillAdminSettings();
-        }
-      }).catch(function (err) {
-        if (!silent) showToast('오류: ' + (err && err.message ? err.message : err));
-      });
-    }
-
-    function setAdminTab(tab) {
-      document.querySelectorAll('.admin-tab-btn').forEach(function (b) {
-        const on = b.dataset.tab === tab;
-        b.className = 'admin-tab-btn py-2.5 text-xs sm:text-sm font-extrabold rounded-xl transition ' +
-          (on ? 'bg-deepgreen text-white shadow-sm' : 'text-gray-700 hover:bg-white/60');
-      });
-      document.getElementById('adminTabProducts').classList.toggle('hidden', tab !== 'products');
-      document.getElementById('adminTabOrders').classList.toggle('hidden', tab !== 'orders');
-      document.getElementById('adminTabSettings').classList.toggle('hidden', tab !== 'settings');
-    }
-
-    function enterAdminMode() {
-      document.getElementById('customerView').classList.add('hidden');
-      document.getElementById('customerBottomBar').classList.add('hidden');
-      document.getElementById('adminView').classList.remove('hidden');
-      document.getElementById('btnExitAdmin').classList.remove('hidden');
-      setAdminTab('products');
-      renderAdminProducts();
-      renderAdminOrders();
-      fillAdminSettings();
-    }
-
-    function exitAdminMode() {
-      document.getElementById('adminView').classList.add('hidden');
-      document.getElementById('btnExitAdmin').classList.add('hidden');
-      document.getElementById('customerView').classList.remove('hidden');
-      document.getElementById('customerBottomBar').classList.remove('hidden');
-      refreshPublicQuiet(false).then(function () {
-        renderCustomerHeader();
-        loadMyOrders();
-      });
-    }
-
-    function productToPayload(p) {
-      return {
-        row: p.row,
-        barcode: p.barcode || '',
-        name: p.name,
-        cost: (p.cost === null || p.cost === undefined) ? '' : p.cost,
-        price: p.price,
-        stock: (p.stock === null || p.stock === undefined) ? '' : p.stock,
-        visible: p.visible,
-        soldOutFlag: !!p.soldOutFlag,
-        photoUrl: p.photoUrl || ''
-      };
-    }
-
-    function renderAdminProducts() {
-      document.getElementById('adminProdCount').textContent = state.adminProducts.length;
-      const kw = (adminProdKeyword || '').trim().toLowerCase();
-      const list = state.adminProducts.filter(function (p) {
-        if (!kw) return true;
-        return String(p.name).toLowerCase().indexOf(kw) >= 0 || String(p.barcode || '').indexOf(kw) >= 0;
-      });
-      document.getElementById('adminProdSearchCount').textContent = kw ? ('검색 ' + list.length + '개') : '';
-      const tbody = document.getElementById('adminProdTbody');
-      if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-xs text-gray-400">상품이 없습니다.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = list.map(function (p) {
-        const soldOut = isSoldOut(p);
-        return '<tr data-prod-row="' + p.row + '">' +
-          '<td class="py-2 px-2 text-center"><input type="checkbox" ' + (p.visible ? 'checked' : '') + ' data-vis="' + p.row + '" class="w-4 h-4 accent-deepgreen" /></td>' +
-          '<td class="py-2 px-2 text-center"><img src="' + esc(resolveImage(p)) + '" alt="" loading="lazy" class="w-10 h-10 rounded-lg object-cover border border-gray-200 mx-auto" /></td>' +
-          '<td class="py-2 px-2 font-bold text-gray-900">' + esc(p.name) +
-            (soldOut ? ' <span class="ml-1 px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-red-100 text-red-700">품절</span>' : '') +
-            '<div class="text-[10px] text-gray-400 font-normal">' + esc(p.barcode || '바코드 없음') + '</div></td>' +
-          '<td class="py-2 px-2 font-bold text-deepgreen">' + formatWon(p.price) + '</td>' +
-          '<td class="py-2 px-2">' + (p.stock === null || p.stock === undefined ? '무제한' : (p.stock + '개')) + '</td>' +
-          '<td class="py-2 px-2 text-center"><button type="button" data-edit="' + p.row + '" class="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 font-bold text-gray-700">사진/수정</button></td>' +
-          '</tr>';
-      }).join('');
-    }
-
-    function adminSaveProductPatch(row, patch) {
-      const p = state.adminProducts.find(function (x) { return x.row === row; });
-      if (!p) return;
-      const payload = Object.assign(productToPayload(p), patch);
-      serverCall('adminSaveProduct', state.adminPin, payload).then(function (res) {
-        if (!res || !res.ok) {
-          showToast((res && res.error) || '저장 실패');
-          return loadAdminAll(false);
-        }
-        showToast('저장되었습니다.');
-        return loadAdminAll(false);
-      }).catch(function (err) { showToast(err.message || '오류'); });
-    }
-
-    function fillAdminSettings() {
-      const s = state.adminSettings || state.settings || {};
-      document.getElementById('settingBrandName').value = s.brandName || '쇼핑백라이브';
-      document.getElementById('settingNotice').value = s.notice || '';
-      document.getElementById('settingShippingFee').value = (s.shippingFee === null || s.shippingFee === undefined) ? 0 : s.shippingFee;
-      document.getElementById('settingFreeShipMin').value = (s.freeShippingThreshold === null || s.freeShippingThreshold === undefined) ? 0 : s.freeShippingThreshold;
-      document.getElementById('settingBankInfo').value = s.bankInfo || '';
-      document.getElementById('settingAdminPw').value = '';
-    }
-
-    function orderCardHtml(o) {
-      const paid = o.paid === 'Y';
-      return '<div class="bg-white rounded-xl p-2.5 border border-gray-100 space-y-1.5">' +
-        '<div class="flex justify-between items-center gap-2">' +
-          '<span class="font-extrabold text-gray-800">' + esc(o.orderNo) + '</span>' +
-          '<span class="text-[11px] text-gray-500">' + esc(o.dateTime) + '</span>' +
-        '</div>' +
-        '<div class="text-gray-700 whitespace-pre-line">' + esc(o.itemsText) + '</div>' +
-        '<div class="flex justify-between gap-2"><span class="text-gray-500">상품 ' + formatWon(o.subtotal) + ' + 택배비 ' + formatWon(o.shipping) + ' · ' + (Number(o.qty) || 0) + '개</span><span class="font-extrabold text-deepgreen">' + formatWon(o.total) + '</span></div>' +
-        (o.memo ? '<div class="text-[11px] text-gray-500">메모: ' + esc(o.memo) + '</div>' : '') +
-        '<div class="flex justify-between items-center pt-1 border-t border-gray-100">' +
-          '<span class="px-2 py-0.5 rounded-lg font-extrabold ' + (paid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800') + '">' + (paid ? '입금확인 ✓' : '입금대기') + '</span>' +
-          '<button type="button" data-paid="' + esc(o.orderNo) + '" class="px-3 py-1.5 rounded-lg font-extrabold transition ' + (paid ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-deepgreen text-white hover:bg-deepgreen-dark') + '">' + (paid ? '입금확인 취소' : '입금확인 처리') + '</button>' +
-        '</div>' +
-      '</div>';
-    }
-
-    function renderAdminOrders() {
-      const el = document.getElementById('adminOrdersList');
-      const stats = document.getElementById('adminOrderStats');
-      const orders = state.adminOrders.slice().reverse(); // 최신순
-      if (!orders.length) {
-        el.innerHTML = '<div class="text-center py-8 text-xs text-gray-400">접수된 주문이 없습니다.</div>';
-        stats.textContent = '';
-        return;
-      }
-      const totalSum = orders.reduce(function (s, o) { return s + (Number(o.total) || 0); }, 0);
-      const unpaidCnt = orders.filter(function (o) { return o.paid !== 'Y'; }).length;
-      stats.textContent = '전체 ' + orders.length + '건 · 합계 ' + formatWon(totalSum) + (unpaidCnt ? ' · 입금대기 ' + unpaidCnt + '건' : ' · 모두 입금확인');
-
-      const groups = {};
-      const keys = [];
-      orders.forEach(function (o) {
-        const k = (o.name || '') + '|' + (o.phone || '') + '|' + (o.address || '');
-        if (!groups[k]) { groups[k] = { info: o, orders: [] }; keys.push(k); }
-        groups[k].orders.push(o);
-      });
-
-      el.innerHTML = keys.map(function (k) {
-        const g = groups[k];
-        const sum = g.orders.reduce(function (s, o) { return s + (Number(o.total) || 0); }, 0);
-        const unpaid = g.orders.filter(function (o) { return o.paid !== 'Y'; }).length;
-        const inner = g.orders.map(orderCardHtml).join('');
-        return '<div class="border border-gray-200 rounded-2xl p-3 bg-gray-50/70 space-y-2 text-xs">' +
-          '<div class="flex justify-between items-start gap-2">' +
-            '<div class="min-w-0">' +
-              '<div class="font-extrabold text-gray-900">' + esc(g.info.name) +
-                (g.info.nickname ? ' <span class="text-gray-500 font-bold">(' + esc(g.info.nickname) + ')</span>' : '') +
-                ' <span class="text-gray-500 font-medium">' + esc(g.info.phone) + '</span></div>' +
-              '<div class="text-gray-600">' + esc(g.info.address) + '</div>' +
-            '</div>' +
-            '<div class="text-right shrink-0"><div class="font-extrabold text-deepgreen">' + formatWon(sum) + '</div>' +
-              '<div class="text-[10px] text-gray-500">' + g.orders.length + '건' + (unpaid ? ' · 입금대기 ' + unpaid : '') + '</div></div>' +
-          '</div>' +
-          inner +
-        '</div>';
-      }).join('');
-    }
-
-    function aggregateOrderItems() {
-      const map = {};
-      const order = [];
-      state.adminOrders.forEach(function (o) {
-        String(o.itemsText || '').split('\n').forEach(function (line) {
-          const m = line.match(/^(.+) × (\d+) \(.*\)\s*$/);
-          if (!m) return;
-          const nm = m[1];
-          const qty = Number(m[2]) || 0;
-          if (!map[nm]) { map[nm] = 0; order.push(nm); }
-          map[nm] += qty;
-        });
-      });
-      return order.map(function (nm) { return { name: nm, qty: map[nm] }; });
-    }
-
-    // =====================================================================
-    //  상품 추가/수정 모달
-    // =====================================================================
-    function openAddProductModal() {
-      pendingModalImage = '';
-      document.getElementById('productModalTitle').textContent = '상품 추가';
-      document.getElementById('editProdRow').value = '';
-      document.getElementById('editProdBarcode').value = '';
-      document.getElementById('editProdName').value = '';
-      document.getElementById('editProdCost').value = '';
-      document.getElementById('editProdPrice').value = '';
-      document.getElementById('editProdStock').value = '999';
-      document.getElementById('editProdSoldOut').checked = false;
-      document.getElementById('editProdImgUrl').value = '';
-      document.getElementById('editProdImgFile').value = '';
-      document.getElementById('editProdImgPreview').src = FALLBACK_IMG;
-      document.getElementById('btnDeleteProd').classList.add('hidden');
-      const m = document.getElementById('productModal');
-      m.classList.remove('hidden');
-      m.classList.add('flex');
-    }
-
-    function openEditProductModal(row) {
-      const p = state.adminProducts.find(function (x) { return x.row === row; });
-      if (!p) return;
-      pendingModalImage = p.photoUrl || '';
-      document.getElementById('productModalTitle').textContent = '상품 사진/정보 수정';
-      document.getElementById('editProdRow').value = String(p.row);
-      document.getElementById('editProdBarcode').value = p.barcode || '';
-      document.getElementById('editProdName').value = p.name || '';
-      document.getElementById('editProdCost').value = (p.cost === null || p.cost === undefined) ? '' : p.cost;
-      document.getElementById('editProdPrice').value = p.price || 0;
-      document.getElementById('editProdStock').value = (p.stock === null || p.stock === undefined) ? '' : p.stock;
-      document.getElementById('editProdSoldOut').checked = !!p.soldOutFlag;
-      document.getElementById('editProdImgUrl').value = /^https?:\/\//i.test(p.photoUrl || '') ? p.photoUrl : '';
-      document.getElementById('editProdImgFile').value = '';
-      document.getElementById('editProdImgPreview').src = resolveImage(p);
-      document.getElementById('btnDeleteProd').classList.remove('hidden');
-      const m = document.getElementById('productModal');
-      m.classList.remove('hidden');
-      m.classList.add('flex');
-    }
-
-    function closeProductModal() {
-      const m = document.getElementById('productModal');
-      m.classList.add('hidden');
-      m.classList.remove('flex');
-    }
-
-    function compressImageFile(file) {
-      return new Promise(function (resolve, reject) {
-        const reader = new FileReader();
-        reader.onload = function (ev) {
-          const img = new Image();
-          img.onload = function () {
-            try {
-              let side = 260;
-              let out = '';
-              for (let attempt = 0; attempt < 9; attempt++) {
-                const canvas = document.createElement('canvas');
-                const w = img.width || 1;
-                const h = img.height || 1;
-                const scale = Math.min(1, side / Math.max(w, h));
-                canvas.width = Math.max(1, Math.round(w * scale));
-                canvas.height = Math.max(1, Math.round(h * scale));
-                const ctx = canvas.getContext('2d');
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                const q = attempt < 4 ? 0.72 : 0.55;
-                out = canvas.toDataURL('image/jpeg', q);
-                if (out.length <= 45000) break;
-                side = Math.round(side * 0.8);
-              }
-              if (!out || out.length > 49000) {
-                reject(new Error('사진이 너무 커서 저장할 수 없어요. 사진 주소(URL)로 넣어 주세요.'));
-              } else {
-                resolve(out);
-              }
-            } catch (e) {
-              reject(e);
-            }
-          };
-          img.onerror = function () { reject(new Error('사진을 읽지 못했습니다.')); };
-          img.src = ev.target.result;
-        };
-        reader.onerror = function () { reject(new Error('사진을 읽지 못했습니다.')); };
-        reader.readAsDataURL(file);
-      });
-    }
-
-    function saveProductModal() {
-      if (!state.adminPin) { showToast('관리자 인증이 필요합니다.'); return; }
-      const rowStr = document.getElementById('editProdRow').value;
-      const name = document.getElementById('editProdName').value.trim();
-      const price = Number(document.getElementById('editProdPrice').value);
-      if (!name) { showToast('상품명을 입력해 주세요.'); return; }
-      if (!isFinite(price) || price < 0) { showToast('판매가를 입력해 주세요.'); return; }
-      const url = document.getElementById('editProdImgUrl').value.trim();
-      let photoUrl = pendingModalImage || '';
-      if (url) photoUrl = url;
-
-      const payload = {
-        row: rowStr ? Number(rowStr) : '',
-        barcode: document.getElementById('editProdBarcode').value.trim(),
-        name: name,
-        cost: document.getElementById('editProdCost').value,
-        price: price,
-        stock: document.getElementById('editProdStock').value,
-        visible: true,
-        soldOutFlag: document.getElementById('editProdSoldOut').checked,
-        photoUrl: photoUrl
-      };
-      if (rowStr) {
-        const cur = state.adminProducts.find(function (x) { return x.row === Number(rowStr); });
-        payload.visible = cur ? cur.visible : true;
-      } else {
-        payload.visible = true;
-      }
-
-      const fn = rowStr ? 'adminSaveProduct' : 'adminAddProduct';
-      serverCall(fn, state.adminPin, payload).then(function (res) {
-        if (!res || !res.ok) { showToast((res && res.error) || '저장 실패'); return; }
-        closeProductModal();
-        showToast('상품과 사진이 저장되었습니다.');
-        return loadAdminAll(false);
-      }).catch(function (err) { showToast(err.message || '오류'); });
-    }
-
-    function deleteProductFromModal() {
-      const rowStr = document.getElementById('editProdRow').value;
-      const p = state.adminProducts.find(function (x) { return x.row === Number(rowStr); });
-      if (!p) return;
-      askConfirm('이 상품을 목록에서 삭제할까요?\n\n' + p.name, '삭제').then(function (yes) {
-        if (!yes) return;
-        serverCall('adminDeleteProduct', state.adminPin, { row: p.row, barcode: p.barcode || '', name: p.name }).then(function (res) {
-          if (!res || !res.ok) { showToast((res && res.error) || '삭제 실패'); return; }
-          closeProductModal();
-          showToast('상품이 삭제되었습니다.');
-          return loadAdminAll(false);
-        }).catch(function (err) { showToast(err.message || '오류'); });
-      });
-    }
-
-    // ---------- [v6.2 추가] 방송 시작 준비: 전체 숨김 / 전체 노출 (visible 컬럼만 일괄 변경, 상품 데이터 무손실) ----------
-    let adminAllVisBusy = false;
-    function adminToggleAllVisible(visible) {
-      if (!state.adminPin) { showToast('관리자 인증이 필요합니다.'); return; }
-      if (adminAllVisBusy) return;
-      const total = state.adminProducts.length;
-      const msg = visible
-        ? '모든 상품을 손님 화면에 다시 표시할까요?'
-        : total + '개 상품을 손님 화면에서 모두 숨길까요?\n데이터는 지워지지 않고, 체크하면 바로 다시 올라갑니다.';
-      askConfirm(msg, visible ? '전체 노출' : '전체 숨김').then(function (yes) {
-        if (!yes) return;
-        adminAllVisBusy = true;
-        showToast(visible ? '전체 노출 중...' : '전체 숨김 중...');
-        serverCall('adminSetAllVisible', state.adminPin, visible).then(function (res) {
-          adminAllVisBusy = false;
-          if (!res || !res.ok) {
-            showToast((res && res.error) || (visible ? '전체 노출 실패' : '전체 숨김 실패'));
-            return loadAdminAll(false, true);
-          }
-          showToast(visible ? '전체 노출 완료 (모든 상품 다시 표시)' : '전체 숨김 완료 (방송 시작 준비 끝)');
-          return loadAdminAll(false, true).then(function () { refreshPublicQuiet(false); });
-        }).catch(function (err) {
-          adminAllVisBusy = false;
-          showToast(err && err.message ? err.message : '오류');
-        });
-      });
-    }
-
-    // =====================================================================
     //  공개 데이터 새로고침
     // =====================================================================
     function refreshPublicQuiet(showMsg) {
@@ -1854,148 +1172,6 @@
         showToast('배송지가 저장되었습니다.');
       });
 
-      // ---- 관리자 진입 (로고 5회 터치) ----
-      document.getElementById('brandTapArea').addEventListener('click', function () {
-        tapCount++;
-        clearTimeout(tapTimer);
-        tapTimer = setTimeout(function () { tapCount = 0; }, 1500);
-        if (tapCount >= 5) {
-          tapCount = 0;
-          document.getElementById('adminPwInput').value = '';
-          const m = document.getElementById('adminAuthModal');
-          m.classList.remove('hidden');
-          m.classList.add('flex');
-        }
-      });
-
-      document.getElementById('btnCancelAdminAuth').addEventListener('click', function () {
-        document.getElementById('adminAuthModal').classList.add('hidden');
-        document.getElementById('adminAuthModal').classList.remove('flex');
-      });
-
-      document.getElementById('btnSubmitAdminAuth').addEventListener('click', function () {
-        const pin = document.getElementById('adminPwInput').value.trim();
-        if (!pin) { showToast('비밀번호를 입력해 주세요.'); return; }
-        serverCall('adminVerify', pin).then(function (res) {
-          if (res && res.ok) {
-            state.adminPin = pin;
-            document.getElementById('adminAuthModal').classList.add('hidden');
-            document.getElementById('adminAuthModal').classList.remove('flex');
-            return loadAdminAll(true);
-          }
-          showToast((res && res.error) || '비밀번호가 일치하지 않습니다.');
-        }).catch(function (err) { showToast(err && err.message ? err.message : '오류'); });
-      });
-
-      document.getElementById('btnExitAdmin').addEventListener('click', exitAdminMode);
-
-      document.querySelectorAll('.admin-tab-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () { setAdminTab(btn.dataset.tab); });
-      });
-
-      // ---- 관리자 · 상품 ----
-      document.getElementById('adminProdSearch').addEventListener('input', function (e) {
-        adminProdKeyword = e.target.value || '';
-        renderAdminProducts();
-      });
-      document.getElementById('adminProdTbody').addEventListener('change', function (e) {
-        const cb = e.target.closest('input[data-vis]');
-        if (!cb) return;
-        adminSaveProductPatch(Number(cb.getAttribute('data-vis')), { visible: cb.checked });
-      });
-      document.getElementById('adminProdTbody').addEventListener('click', function (e) {
-        const btn = e.target.closest('[data-edit]');
-        if (!btn) return;
-        openEditProductModal(Number(btn.getAttribute('data-edit')));
-      });
-      document.getElementById('btnAddProduct').addEventListener('click', openAddProductModal);
-      document.getElementById('btnAdminReload').addEventListener('click', function () {
-        loadAdminAll(false).then(function () { showToast('상품 새로고침 완료'); });
-      });
-      // [v6.2 추가] 방송 시작 준비: 전체 숨김 / 전체 노출
-      document.getElementById('btnAdminHideAll').addEventListener('click', function () { adminToggleAllVisible(false); });
-      document.getElementById('btnAdminShowAll').addEventListener('click', function () { adminToggleAllVisible(true); });
-
-      document.getElementById('btnCloseProductModal').addEventListener('click', closeProductModal);
-      document.getElementById('btnSaveProd').addEventListener('click', saveProductModal);
-      document.getElementById('btnDeleteProd').addEventListener('click', deleteProductFromModal);
-
-      document.getElementById('editProdImgFile').addEventListener('change', function (e) {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-        compressImageFile(file).then(function (dataUrl) {
-          pendingModalImage = dataUrl;
-          document.getElementById('editProdImgPreview').src = dataUrl;
-          document.getElementById('editProdImgUrl').value = '';
-          showToast('사진을 준비했습니다. [저장]을 눌러 주세요.');
-        }).catch(function (err) {
-          document.getElementById('editProdImgFile').value = '';
-          showToast(err && err.message ? err.message : '사진 처리 오류');
-        });
-      });
-      document.getElementById('editProdImgUrl').addEventListener('input', function (e) {
-        const url = e.target.value.trim();
-        if (url) {
-          pendingModalImage = url;
-          document.getElementById('editProdImgPreview').src = url;
-        }
-      });
-
-      // ---- 관리자 · 주문 ----
-      document.getElementById('adminOrdersList').addEventListener('click', function (e) {
-        const btn = e.target.closest('[data-paid]');
-        if (!btn) return;
-        const orderNo = btn.getAttribute('data-paid');
-        btn.disabled = true;
-        serverCall('adminTogglePaid', state.adminPin, orderNo).then(function (res) {
-          if (!res || !res.ok) {
-            showToast((res && res.error) || '처리 실패');
-            btn.disabled = false;
-            return;
-          }
-          state.adminOrders.forEach(function (o) { if (o.orderNo === orderNo) o.paid = res.paid; });
-          renderAdminOrders();
-          showToast(res.paid === 'Y' ? '입금확인 처리했습니다.' : '입금확인을 취소했습니다.');
-        }).catch(function (err) {
-          btn.disabled = false;
-          showToast(err && err.message ? err.message : '오류');
-        });
-      });
-      document.getElementById('btnReloadOrders').addEventListener('click', function () {
-        loadAdminAll(false).then(function () { showToast('주문 새로고침 완료'); });
-      });
-      document.getElementById('btnCopySummary').addEventListener('click', function () {
-        const items = aggregateOrderItems();
-        if (!items.length) { showToast('복사할 주문이 없습니다.'); return; }
-        const lines = items.map(function (it) { return '- ' + it.name + ': 총 ' + it.qty + '개'; });
-        copyText('[품목별 총계]\n' + lines.join('\n')).then(function (ok) {
-          showToast(ok ? '품목별 총계 복사 완료!' : '복사에 실패했습니다.');
-        });
-      });
-
-      // ---- 관리자 · 설정 ----
-      document.getElementById('btnSaveSettings').addEventListener('click', function () {
-        if (!state.adminPin) { showToast('관리자 인증이 필요합니다.'); return; }
-        const newPin = document.getElementById('settingAdminPw').value.trim();
-        const payload = {
-          brandName: document.getElementById('settingBrandName').value.trim() || '쇼핑백라이브',
-          notice: document.getElementById('settingNotice').value.trim(),
-          shippingFee: Number(document.getElementById('settingShippingFee').value) || 0,
-          freeShippingThreshold: Number(document.getElementById('settingFreeShipMin').value) || 0,
-          bankInfo: document.getElementById('settingBankInfo').value.trim()
-        };
-        if (newPin) payload.adminPin = newPin;
-        serverCall('adminSaveSettings', state.adminPin, payload).then(function (res) {
-          if (!res || !res.ok) { showToast((res && res.error) || '설정 저장 실패'); return; }
-          state.adminSettings = res.settings;
-          state.settings = Object.assign({}, state.settings, res.settings);
-          if (newPin) state.adminPin = newPin;
-          document.getElementById('settingAdminPw').value = '';
-          renderCustomerHeader();
-          showToast(newPin ? '설정이 저장되었습니다. 관리자 비밀번호가 변경되었습니다.' : '설정이 저장되었습니다.');
-        }).catch(function (err) { showToast(err.message || '오류'); });
-      });
-
       // ---- 확인 모달 ----
       document.getElementById('btnConfirmYes').addEventListener('click', function () { closeConfirm(true); });
       document.getElementById('btnConfirmNo').addEventListener('click', function () { closeConfirm(false); });
@@ -2048,28 +1224,12 @@
       const savedCart = readJsonLS(LS_CART_KEY);
       state.cart = Array.isArray(savedCart) ? savedCart : [];
       bindEvents();
-      // 관리자 진입 보조: 주소 끝에 #admin 을 붙이면 인증 창을 바로 띄움 (비밀번호는 그대로 필요)
-      if (location.hash === '#admin' || /[?&]admin=1(&|$)/.test(location.search)) {
-        document.getElementById('adminPwInput').value = '';
-        const am = document.getElementById('adminAuthModal');
-        am.classList.remove('hidden');
-        am.classList.add('flex');
-      }
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden && state.products.length) refreshPublicQuiet(false);
       });
       // 30초마다 백업 자동 새로고침 (Realtime 구독이 끊겨도 최신 상태 유지)
       setInterval(function () {
         if (!document.hidden && state.products.length) refreshPublicQuiet(false);
-      }, 30000);
-      // 관리자 화면이 열려 있으면 주문·상품 자동 최신화 (30초)
-      setInterval(function () {
-        if (document.hidden || !state.adminPin) return;
-        const av = document.getElementById('adminView');
-        if (!av || av.classList.contains('hidden')) return;
-        const pm = document.getElementById('productModal');
-        if (pm && !pm.classList.contains('hidden')) return;
-        loadAdminAll(false, true);
       }, 30000);
       bootLoad();
     })();
