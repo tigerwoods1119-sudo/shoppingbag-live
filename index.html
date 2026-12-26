@@ -169,9 +169,6 @@
         <button type="button" id="btnCopyMyStatement" class="w-full py-3 rounded-2xl bg-white border border-deepgreen text-deepgreen hover:bg-emerald-50 text-sm font-extrabold transition">
           주문서 복사하기 (카톡·문자에 붙여넣기)
         </button>
-        <a id="btnSendSms" href="#" class="hidden w-full py-3 rounded-2xl bg-white border border-deepgreen text-deepgreen hover:bg-emerald-50 text-sm font-extrabold transition text-center">
-          문자 앱으로 보내기
-        </a>
       </div>
     </div>
   </div>
@@ -202,7 +199,9 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 손님 주문 시스템 v6.3 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.4 (GitHub Pages + Supabase 실시간 DB)
+    //    · [v6.4] 내 정산서: 같은 날(KST) 접수 주문은 묶음배송 기준으로 배송비·총액 표시
+    //             (같은 날 묶음 기준) · 문자 전송 버튼 제거
     //  - 상품: Supabase products 테이블 실시간 조회 (실패 시 ./products.json 대체)
     //    · 최근에 노출(체크)한 상품이 맨 위: updated_at 내림차순, 같으면 id 오름차순
     //  - 주문 접수: submit_order RPC → orders 테이블 저장 + YYYYMMDD-NNN 주문번호 발급
@@ -461,6 +460,7 @@
         }).join('\n');
         const order = {
           orderNo: res.orderNo,
+          createdAt: res.createdAt || '',
           dateTime: new Date(res.createdAt || Date.now()).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }),
           name: payload.name,
           nickname: payload.nickname || '',
@@ -793,6 +793,128 @@
         (ok ? '입금확인' : '입금대기') + '</span>';
     }
 
+    // =====================================================================
+    //  [v6.4] 같은 날(KST) 묶음배송 정산 (같은 날 묶음 기준과 동일 규칙)
+    //   - 같은 날(KST YYYY-MM-DD) 접수 주문끼리 묶음 (오래된 주문이 1번째)
+    //   - 묶음 상품합계 >= freeShippingThreshold → 묶음 내 모든 주문 배송비 0원 (무료배송)
+    //   - 묶음 상품합계 <  freeShippingThreshold → 1번째 주문만 택배비, 2번째부터 0원 (묶음포함)
+    //   - 이 기기에 저장된 주문의 shipping/total 원본은 그대로 두고, 화면 표시만 묶음 기준으로
+    // =====================================================================
+    function myOrderSubtotal(o) {
+      if (!o) return 0;
+      const s = o.subtotal;
+      if (s !== undefined && s !== null && s !== '' && isFinite(Number(s))) return Number(s);
+      return Math.max(0, (Number(o.total) || 0) - (Number(o.shipping) || 0));
+    }
+
+    /** 주문 시각(ISO createdAt) → KST YYYY-MM-DD. 없으면 주문번호(YYYYMMDD-NNN) → dateTime 문자열 순으로 판별 */
+    function myOrderKstDateKey(o) {
+      if (!o) return '';
+      const raw = o.createdAt || o.createdAtRaw || '';
+      if (raw) {
+        const t = Date.parse(raw);
+        if (!isNaN(t)) return new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
+      }
+      const m = String(o.orderNo || '').match(/^(\d{4})(\d{2})(\d{2})(?:-|$)/);
+      if (m) return m[1] + '-' + m[2] + '-' + m[3];
+      const d = String(o.dateTime || '').match(/(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\./);
+      if (d) return d[1] + '-' + ('0' + d[2]).slice(-2) + '-' + ('0' + d[3]).slice(-2);
+      return '';
+    }
+
+    function myOrderTimeMs(o) {
+      const t = Date.parse((o && (o.createdAt || o.createdAtRaw)) || '');
+      return isNaN(t) ? 0 : t;
+    }
+
+    /** 시간순(오래된 주문이 1번째) 비교: createdAt → 주문번호(YYYYMMDD-NNN) 순 */
+    function compareMyOrdersOldestFirst(a, b) {
+      const ta = myOrderTimeMs(a), tb = myOrderTimeMs(b);
+      if (ta && tb && ta !== tb) return ta - tb;
+      const na = String((a && a.orderNo) || ''), nb = String((b && b.orderNo) || '');
+      if (na !== nb) return na < nb ? -1 : 1;
+      return 0;
+    }
+
+    /** 묶음 배송비 설정 (설정 값 · 없으면 기본 배송비 4,000원 / 무료배송 50,000원) */
+    function getMyBundleShippingConfig() {
+      const st = state.settings || {};
+      const feeOk = st.shippingFee !== undefined && st.shippingFee !== null && st.shippingFee !== '' && isFinite(Number(st.shippingFee));
+      const thOk = st.freeShippingThreshold !== undefined && st.freeShippingThreshold !== null && st.freeShippingThreshold !== '' && isFinite(Number(st.freeShippingThreshold));
+      return {
+        fee: feeOk ? Math.max(0, Number(st.shippingFee)) : 4000,
+        threshold: thOk ? Math.max(0, Number(st.freeShippingThreshold)) : 50000
+      };
+    }
+
+    function myOrderBundleKey(o) {
+      if (o && o.orderNo) return 'no:' + o.orderNo;
+      return 'dt:' + ((o && o.dateTime) || '');
+    }
+
+    /** 접수된 내 주문 → 같은 날(KST) 묶음별 정산 (화면 표시용)
+     *  반환: { cfg, groups: [최신 날짜가 먼저], byOrder: { 주문키: { seq, groupCount, displayShipping, displayTotal, shipPhrase, shipLabel } } } */
+    function buildMyOrderBundles(orders) {
+      const cfg = getMyBundleShippingConfig();
+      const map = {};
+      const groups = [];
+      (orders || []).forEach(function (o) {
+        const dk = myOrderKstDateKey(o) || '날짜없음';
+        if (!map[dk]) {
+          map[dk] = { dateKey: dk, orders: [] };
+          groups.push(map[dk]);
+        }
+        map[dk].orders.push(o);
+      });
+      const byOrder = {};
+      groups.forEach(function (g) {
+        g.orders.sort(compareMyOrdersOldestFirst); // 오래된 주문이 1번째
+        g.itemsTotal = g.orders.reduce(function (sum, o) { return sum + myOrderSubtotal(o); }, 0);
+        g.shippingFee = (g.itemsTotal <= 0) ? 0 : ((cfg.threshold > 0 && g.itemsTotal < cfg.threshold) ? cfg.fee : 0);
+        g.grandTotal = g.itemsTotal + g.shippingFee;
+        g.freeShipping = g.shippingFee === 0;
+        g.freeByThreshold = (g.shippingFee === 0 && g.itemsTotal > 0 && cfg.threshold > 0 && g.itemsTotal >= cfg.threshold);
+        g.count = g.orders.length;
+        g.orders.forEach(function (o, i) {
+          let ship = 0, phrase = '', label = '';
+          if (g.shippingFee > 0 && i === 0) {
+            ship = g.shippingFee;
+            phrase = '택배비 ' + formatWon(ship) + ' 포함';
+            label = formatWon(ship);
+          } else if (g.shippingFee > 0) {
+            ship = 0;
+            phrase = '배송비 0원 · 묶음포함';
+            label = '0원 (묶음포함)';
+          } else if (g.freeByThreshold) {
+            ship = 0;
+            phrase = '배송비 0원 · 무료배송';
+            label = '0원 (무료배송)';
+          } else {
+            ship = 0;
+            phrase = '배송비 0원';
+            label = formatWon(0);
+          }
+          byOrder[myOrderBundleKey(o)] = {
+            seq: i + 1,                       // 1 = 묶음 첫 주문(가장 오래된 주문)
+            groupCount: g.orders.length,
+            groupDateKey: g.dateKey,
+            displayShipping: ship,
+            displayTotal: myOrderSubtotal(o) + ship,
+            shipPhrase: phrase,
+            shipLabel: label
+          };
+        });
+      });
+      groups.sort(function (a, b) { return (a.dateKey < b.dateKey) ? 1 : (a.dateKey > b.dateKey ? -1 : 0); }); // 최신 날짜 먼저
+      return { cfg: cfg, groups: groups, byOrder: byOrder };
+    }
+
+    /** 묶음 요약 1줄: 예) 묶음 상품합계 82,000원 + 배송비 0원 (무료배송) = 총 입금 82,000원 */
+    function myBundleSummaryText(g) {
+      const shipText = g.shippingFee > 0 ? ('배송비 ' + formatWon(g.shippingFee)) : ((g.itemsTotal > 0) ? '배송비 0원 (무료배송)' : '배송비 0원');
+      return '묶음 상품합계 ' + formatWon(g.itemsTotal) + ' + ' + shipText + ' = 총 입금 ' + formatWon(g.grandTotal);
+    }
+
     function renderStatement() {
       const body = document.getElementById('statementBody');
       const totalBox = document.getElementById('statementTotalBox');
@@ -843,10 +965,22 @@
       }
 
       if (state.myOrders.length > 0) {
+        const bundles = buildMyOrderBundles(state.myOrders); // [v6.4] 같은 날(KST) 묶음 정산
         html += '<div class="pt-2 space-y-2">' +
           '<h4 class="text-xs font-extrabold text-gray-700">접수된 내 주문 (' + state.myOrders.length + '건)</h4>';
+        // [v6.4] 묶음 총 입금 금액 요약줄 (초록 강조) — 날짜 묶음이 여러 개면 묶음마다 1줄
+        bundles.groups.forEach(function (g) {
+          const datePrefix = bundles.groups.length > 1
+            ? '<span class="text-[11px] font-black mr-1">' + esc(g.dateKey.slice(5).replace('-', '/')) + '</span>'
+            : '';
+          html += '<div class="bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-2 text-xs font-extrabold text-deepgreen leading-snug" data-bundle-summary="' + esc(g.dateKey) + '">' +
+            datePrefix + esc(myBundleSummaryText(g)) + '</div>';
+        });
         const rev = state.myOrders.slice().reverse();
         rev.forEach(function (o) {
+          const alloc = bundles.byOrder[myOrderBundleKey(o)];
+          const shipPhrase = alloc ? alloc.shipPhrase : ('택배비 ' + formatWon(o.shipping) + ' 포함');
+          const displayTotal = alloc ? alloc.displayTotal : (Number(o.total) || 0);
           html += '<div class="border border-gray-200 rounded-xl p-2.5 space-y-1.5">' +
             '<div class="flex justify-between items-center gap-2">' +
               '<span class="font-extrabold text-gray-900 text-xs">주문번호 ' + esc(o.orderNo) + '</span>' +
@@ -855,7 +989,7 @@
             '<div class="text-[11px] text-gray-500">' + esc(o.dateTime) + '</div>' +
             '<div class="text-xs text-gray-700 whitespace-pre-line">' + esc(o.itemsText) + '</div>' +
             '<div class="flex justify-between text-xs font-extrabold text-deepgreen">' +
-              '<span>합계 (택배비 ' + formatWon(o.shipping) + ' 포함)</span><span>' + formatWon(o.total) + '</span>' +
+              '<span>합계 (' + esc(shipPhrase) + ')</span><span>' + formatWon(displayTotal) + '</span>' +
             '</div>' +
             (o.memo ? '<div class="text-[11px] text-gray-500">메모: ' + esc(o.memo) + '</div>' : '') +
           '</div>';
@@ -887,20 +1021,6 @@
       } else {
         totalBox.classList.add('hidden');
         submitBtn.classList.add('hidden');
-      }
-      updateSmsLink();
-    }
-
-    function updateSmsLink() {
-      const a = document.getElementById('btnSendSms');
-      if (!a) return;
-      const txt = buildStatementText();
-      if (txt) {
-        a.href = 'sms:?body=' + encodeURIComponent(txt);
-        a.classList.remove('hidden');
-      } else {
-        a.href = '#';
-        a.classList.add('hidden');
       }
     }
 
@@ -936,9 +1056,27 @@
           lines.join('\n') + '\n------------------\n상품합계: ' + formatWon(totals.sub) + '\n택배비: ' + formatWon(totals.ship) + '\n총 결제금액: ' + formatWon(totals.total);
       }
       if (state.myOrders.length > 0) {
-        const o = state.myOrders[state.myOrders.length - 1];
-        return '[' + brand + ' 정산서]\n주문번호: ' + o.orderNo + '\n주문일시: ' + o.dateTime + '\n주문자: ' + d.name + ' (' + d.phone + ')\n주소: ' + d.address + ' ' + (d.detail || '') +
-          '\n------------------\n' + o.itemsText + '\n------------------\n상품합계: ' + formatWon(o.subtotal) + '\n택배비: ' + formatWon(o.shipping) + '\n총 결제금액: ' + formatWon(o.total);
+        // [v6.4] 접수된 내 주문은 같은 날(KST) 묶음 기준 배송비·총액으로 (화면 요약줄과 일치)
+        const bundles = buildMyOrderBundles(state.myOrders);
+        const out = ['[' + brand + ' 정산서]',
+          '주문자: ' + d.name + ' (' + d.phone + ')',
+          '주소: ' + d.address + ' ' + (d.detail || '')];
+        bundles.groups.forEach(function (g) {
+          out.push('------------------');
+          out.push('■ ' + g.dateKey + ' 묶음 ' + g.count + '건');
+          g.orders.forEach(function (o) { // 오래된 주문부터
+            const alloc = bundles.byOrder[myOrderBundleKey(o)];
+            out.push('● 주문번호 ' + o.orderNo + (o.dateTime ? ' (' + o.dateTime + ')' : ''));
+            out.push(o.itemsText);
+            out.push('합계: ' + formatWon(alloc ? alloc.displayTotal : (Number(o.total) || 0)) +
+              ' (' + (alloc ? alloc.shipPhrase : ('택배비 ' + formatWon(o.shipping) + ' 포함')) + ')');
+          });
+          out.push('------------------');
+          out.push('묶음 상품합계: ' + formatWon(g.itemsTotal));
+          out.push('배송비: ' + (g.shippingFee > 0 ? formatWon(g.shippingFee) : '0원 (무료배송)'));
+          out.push('총 입금금액: ' + formatWon(g.grandTotal));
+        });
+        return out.join('\n');
       }
       return '';
     }
