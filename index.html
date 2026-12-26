@@ -217,7 +217,10 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 손님 주문 시스템 v6.5a (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.6 (GitHub Pages + Supabase 실시간 DB)
+    //    · [v6.6] 배송지 변경 저장 시: 이전 연락처가 같은 '입금 전(paid=false)' 본인 주문의
+    //             이름·닉네임·연락처·주소를 update_my_order_address RPC 로 DB에 함께 반영
+    //    · [v6.6] 내 정산서 '입금 계좌 안내' 글씨 확대 (제목 text-sm · 계좌번호 text-lg)
     //    · [v6.5a] 카카오 우편번호 스크립트 주소 t1.kakaocdn.net 사용 (t1.daumcdn.net 2026-12-31 종료 예정)
     //    · [v6.5] 배송지 입력: '주소 찾기' 버튼 → 카카오(다음) 우편번호 인페이지 레이어 모달
     //             → 클릭한 주소를 '(우편번호) 도로명 전체주소'로 자동 입력 + 상세주소로 포커스 이동
@@ -457,6 +460,36 @@
     function saveLocalOrders(a) { writeJsonLS(LS_ORDERS_KEY, a); }
     function getLocalMyOrders(name, phone) {
       return loadLocalOrders().filter(function (o) { return o.name === name && o.phone === phone; });
+    }
+
+    /** [v6.6] 주문 DB에 저장하는 주소 문자열: 도로명 주소 + 상세주소 */
+    function buildOrderAddressText(d) {
+      if (!d) return '';
+      return String((d.address || '') + (d.detail ? ' ' + d.detail : '')).trim();
+    }
+
+    /** [v6.6] DB에서 배송지가 바뀐 내 주문(입금 전)을 이 기기 저장분(localStorage)과 state.myOrders 에도 반영 */
+    function applyDeliveryToMyOrders(nextDelivery, orderNos) {
+      const target = {};
+      (orderNos || []).forEach(function (no) { target[String(no)] = true; });
+      const combined = buildOrderAddressText(nextDelivery);
+      function patch(o) {
+        if (!o || !target[String(o.orderNo)]) return false;
+        if (String(o.paid) === 'Y') return false; // 입금확인된 주문은 변경 대상 아님
+        o.name = nextDelivery.name;
+        if (nextDelivery.nickname) o.nickname = nextDelivery.nickname;
+        o.phone = nextDelivery.phone;
+        o.detail = nextDelivery.detail || '';
+        o.address = combined;
+        o.tag = nextDelivery.tag || '';
+        return true;
+      }
+      const orders = loadLocalOrders();
+      let changed = 0;
+      orders.forEach(function (o) { if (patch(o)) changed++; });
+      if (changed > 0) saveLocalOrders(orders);
+      state.myOrders.forEach(function (o) { patch(o); });
+      return changed;
     }
 
     // ---------- 주문 접수 (submit_order RPC: DB가 실제 가격·품절·배송비로 재계산 후 저장) ----------
@@ -981,8 +1014,10 @@
       }
 
       if (state.settings.bankInfo) {
-        html += '<div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-xs text-amber-900 whitespace-pre-line">' +
-          '<span class="font-extrabold">입금 계좌 안내</span>\n' + esc(state.settings.bankInfo) + '</div>';
+        // [v6.6] 입금 계좌 안내 글씨 확대 — 제목 text-sm · 계좌번호 text-lg 굵게
+        html += '<div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-900 whitespace-pre-line">' +
+          '<div class="text-sm font-extrabold mb-1">입금 계좌 안내</div>' +
+          '<div class="text-lg font-extrabold tracking-wide leading-snug">' + esc(state.settings.bankInfo) + '</div></div>';
       }
 
       if (state.myOrders.length > 0) {
@@ -1369,12 +1404,49 @@
           showToast('성함, 전화번호, 주소를 입력해 주세요.');
           return;
         }
+        // [v6.6] 저장 직전 배송지(이전 연락처)와 접수된 내 주문번호를 먼저 기억해 둔다
+        const prevDelivery = state.delivery || null;
+        const oldPhone = prevDelivery && prevDelivery.phone ? String(prevDelivery.phone).trim() : '';
+        const targetOrderNos = [];
+        (state.myOrders || []).forEach(function (o) {
+          if (!o || !o.orderNo) return;
+          if (String(o.paid) === 'Y') return;
+          const no = String(o.orderNo);
+          if (targetOrderNos.indexOf(no) < 0) targetOrderNos.push(no);
+        });
         state.delivery = { name: name, phone: phone, nickname: nickname, address: address, detail: detail, tag: tag };
         writeJsonLS(LS_DELIVERY_KEY, state.delivery);
         closeDeliveryModal();
         renderCustomerHeader();
-        loadMyOrders().then(function () { if (statementOpen) renderStatement(); });
-        showToast('배송지가 저장되었습니다.');
+        const afterDeliverySaved = function () {
+          loadMyOrders().then(function () { if (statementOpen) renderStatement(); });
+        };
+        // [v6.6] 이전 연락처가 있고 접수된 내 주문이 있으면 DB의 입금 전 주문 배송지도 함께 변경
+        if (SUPA_ENABLED && oldPhone && targetOrderNos.length > 0) {
+          supaRpc('update_my_order_address', {
+            p_order_nos: targetOrderNos,
+            p_old_phone: oldPhone,
+            p_name: name,
+            p_nickname: nickname,
+            p_phone: phone,
+            p_address: buildOrderAddressText(state.delivery)
+          }).then(function (cnt) {
+            const n = Number(cnt) || 0;
+            if (n > 0) {
+              applyDeliveryToMyOrders(state.delivery, targetOrderNos);
+              showToast('배송지 저장 완료! 기존 주문 ' + n + '건 주소도 함께 바꿨어요.');
+            } else {
+              showToast('배송지 정보가 저장되었습니다.');
+            }
+            afterDeliverySaved();
+          }).catch(function () {
+            showToast('배송지 정보가 저장되었습니다.');
+            afterDeliverySaved();
+          });
+          return;
+        }
+        afterDeliverySaved();
+        showToast('배송지 정보가 저장되었습니다.');
       });
 
       // ---- 확인 모달 ----
