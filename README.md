@@ -1,25 +1,38 @@
-# 쇼핑백라이브 주문 페이지 (GitHub Pages)
+# 쇼핑백라이브 주문 페이지 (GitHub Pages + Supabase 실시간 DB)
 
 - 손님용 주소: https://tigerwoods1119-sudo.github.io/shoppingbag-live/
-- 상품 데이터: `products.json` (544개)
-- 사진: `images/` (327개 상품에 연결 — 스마트스토어 URL 283 + 실물 사진 44장)
+- Supabase 프로젝트 `shoppingbag-live` (서울 ap-northeast-2, Free plan)
+  - 대시보드: https://supabase.com/dashboard/project/fwtdkszceklibgxdvcbd
+  - 테이블: `products`(상품 544개) · `orders`(주문) · `settings`(설정)
+- 상품 사진: `images/` (327개 상품에 연결 — 스마트스토어 URL 283 + 실물 사진 44장)
 
-## 상품 정보 고치기
+## 손님 화면
+- 페이지를 열면 Supabase `products` 테이블에서 보이는 상품(`visible = true`)을 불러옵니다.
+  (Supabase 연결이 안 되면 `products.json`으로 자동 대체)
+- 상품을 담고 [내 정산서 보기] → [주문 접수하기] → DB `orders` 저장 + 주문번호 `YYYYMMDD-NNN` 발급.
+- [주문서 복사하기]·[문자 앱으로 보내기] 보조 기능도 그대로 있습니다.
+- 상품 가격·품절이 바뀌면 Realtime 구독 + 30초 자동 새로고침으로 손님 화면에 반영됩니다.
 
-1. `products.json`에서 해당 상품의 `price`(판매가), `soldOut`(true/false), `visible`(true/false), `image`(사진 경로)를 고칩니다.
-2. GitHub에서 Commit(저장)합니다.
-3. 손님 화면은 열 때마다·화면으로 돌아올 때마다·1분마다 `products.json`을 새로 불러오므로, 저장 후 곧바로 최신 가격·품절이 반영됩니다.
+## 관리자
+- 입장: 상단 로고 **5회 터치** → 비밀번호 입력 (기본 `1234` — **꼭 바꿔 주세요**)
+  - 주소 끝에 `#admin`을 붙여도 인증 창이 열립니다 (비밀번호는 그대로 필요).
+- **상품 관리**: 가격·품절·노출·사진·추가·삭제 → Supabase에 즉시 저장 → 손님 화면에 반영
+- **주문/정산 내역**: 손님 주문이 자동 표시 → [입금확인 처리] 클릭 시 DB에 저장 (30초마다 자동 새로고침)
+- **설정**: 상점 이름·안내 문구·택배비·무료배송 기준·입금 계좌·관리자 비밀번호
 
-## 상품 항목 형식
+## 보안 (Supabase RLS)
+- anon 키로는 `orders`·`settings`(adminPin 포함)를 직접 조회·수정·삭제할 수 없습니다.
+- 주문은 `submit_order` RPC로만 접수 — 서버(DB)가 실제 상품 `price`·`sold_out`·배송비로 합계를 재계산 후 저장.
+- 관리자 기능은 `admin_*` RPC + PIN 검증(다르면 예외).
+- `products`는 `visible = true` 상품만 SELECT 허용. 입고가(원가) 필드는 없습니다.
 
-    {"id":472,"barcode":"8809787160981","name":"핸드크림","price":2000,"stock":null,"visible":true,"soldOut":false,"image":"./images/8809787160981.jpg"}
+## 가격 고치기 (SQL 예시 — Supabase SQL Editor)
+```
+update public.products set price = 2500, sold_out = false where id = 472;
+```
+(또는 관리자 화면 → 상품 관리 → 사진/수정)
 
-- `stock`: `null`이면 재고 미관리(무제한)
-- `soldOut`: `true`면 손님 화면에 품절 표시
-- 입고가(원가)는 공개 파일에 넣지 않습니다.
-
-## 주문 저장 API (나중에 연결)
-
-`index.html` 맨 위 `window.ORDER_API_URL`에 Firebase/Supabase/Apps Script 주소를 넣으면
-`주문 접수하기` 버튼이 나타나고 주문 JSON이 그 주소로 POST됩니다.
-비어 있으면 손님은 장바구니 → `주문서 복사하기` → 카톡·문자로 보내기로 주문합니다.
+## 파일
+- `index.html` — 주문 페이지 (v6, Supabase 연결)
+- `products.json` — 상품 544개 백업 데이터 (Supabase 장애 시 자동 대체)
+- `images/` — 실물 사진 43장
