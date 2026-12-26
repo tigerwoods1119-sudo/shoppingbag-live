@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 쇼핑백라이브 관리자 전용 v7.1 (GitHub Pages + Supabase 실시간 DB) -->
+<!-- 쇼핑백라이브 관리자 전용 v7.2 (GitHub Pages + Supabase 실시간 DB) -->
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -301,7 +301,7 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 관리자 전용 v7.1 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 관리자 전용 v7.2 (GitHub Pages + Supabase 실시간 DB)
     //  - 전용 주소: /shoppingbag-live/admin.html (검색엔진 noindex, nofollow)
     //  - 로그인: 관리자 PIN 검증은 DB(admin_get_all RPC)에서
     //  - 이 기기 자동 로그인: localStorage 에 PIN 을 저장해 두고 다음 방문 때
@@ -878,15 +878,21 @@
       document.getElementById('settingAdminPw').value = '';
     }
 
-    function orderCardHtml(o) {
+    // [v7.2] 개별 주문 카드도 묶음 기준 표시 배송비·표시 합계로 표시 (alloc 없으면 기존 원본 값)
+    function orderCardHtml(o, alloc) {
       const paid = o.paid === 'Y';
+      const shipLabel = alloc ? alloc.shippingLabel : formatWon(o.shipping);
+      const displayTotal = alloc ? alloc.displayTotal : (Number(o.total) || 0);
+      const seqBadge = (alloc && alloc.groupCount > 1)
+        ? ' <span class="text-[10px] font-bold text-gray-400">묶음 ' + alloc.seq + '번째/' + alloc.groupCount + '</span>'
+        : '';
       return '<div class="bg-white rounded-xl p-2.5 border border-gray-100 space-y-1.5">' +
         '<div class="flex justify-between items-center gap-2">' +
-          '<span class="font-extrabold text-gray-800">' + esc(o.orderNo) + '</span>' +
+          '<span class="font-extrabold text-gray-800">' + esc(o.orderNo) + seqBadge + '</span>' +
           '<span class="text-[11px] text-gray-500">' + esc(o.dateTime) + '</span>' +
         '</div>' +
         '<div class="text-gray-700 whitespace-pre-line">' + esc(o.itemsText) + '</div>' +
-        '<div class="flex justify-between gap-2"><span class="text-gray-500">상품 ' + formatWon(o.subtotal) + ' + 택배비 ' + formatWon(o.shipping) + ' · ' + (Number(o.qty) || 0) + '개</span><span class="font-extrabold text-deepgreen">' + formatWon(o.total) + '</span></div>' +
+        '<div class="flex justify-between gap-2"><span class="text-gray-500">상품 ' + formatWon(o.subtotal) + ' + 배송비 ' + shipLabel + ' · ' + (Number(o.qty) || 0) + '개</span><span class="font-extrabold text-deepgreen">' + formatWon(displayTotal) + '</span></div>' +
         (o.memo ? '<div class="text-[11px] text-gray-500">메모: ' + esc(o.memo) + '</div>' : '') +
         '<div class="flex justify-between items-center pt-1 border-t border-gray-100">' +
           '<span class="px-2 py-0.5 rounded-lg font-extrabold ' + (paid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800') + '">' + (paid ? '입금확인 ✓' : '입금대기') + '</span>' +
@@ -1016,6 +1022,79 @@
       });
     }
 
+    // =====================================================================
+    //  [v7.2] 묶음 배송비를 개별 주문으로 나눠 표시 (아래쪽 카드·합계까지 완전 통일)
+    //   - 묶음 안 주문을 시간순(오래된 주문 = 1번째)으로 정렬
+    //   - 묶음 상품합계 >= 무료배송 기준 → 모든 주문 표시 배송비 0원 (무료배송)
+    //   - 묶음 상품합계 <  무료배송 기준 → 1번째 주문만 배송비(fee), 2번째부터 0원 (묶음포함)
+    //   - 주문 표시 합계 = 그 주문 상품합계 + 위 표시 배송비
+    //   - DB 원본(shipping_fee / grand_total)은 그대로 두고 화면 표시만 통일
+    // =====================================================================
+    function orderAllocKey(o) {
+      if (o && o.orderNo) return 'no:' + o.orderNo;
+      return 'id:' + ((o && o.id !== undefined) ? o.id : '');
+    }
+
+    function orderCreatedMs(o) {
+      const t = Date.parse((o && o.createdAtRaw) || '');
+      return isNaN(t) ? 0 : t;
+    }
+
+    /** 시간순(오래된 주문이 먼저) 비교 */
+    function compareOrdersOldestFirst(a, b) {
+      const ta = orderCreatedMs(a), tb = orderCreatedMs(b);
+      if (ta !== tb) return ta - tb;
+      const na = String((a && a.orderNo) || ''), nb = String((b && b.orderNo) || '');
+      if (na !== nb) return na < nb ? -1 : 1;
+      return (Number(a && a.id) || 0) - (Number(b && b.id) || 0);
+    }
+
+    /** 최신순 주문 배열 → { cfg, groups, byOrder: {주문키: {seq, displayShipping, displayTotal, shippingLabel,...}} } */
+    function buildOrderAllocations(ordersDesc) {
+      const cfg = getGroupShippingConfig();
+      const groups = buildOrderGroups(ordersDesc || []);
+      const byOrder = {};
+      groups.forEach(function (g) {
+        const chrono = g.orders.slice().sort(compareOrdersOldestFirst); // 오래된 주문이 1번째
+        const groupShip = Number(g.shippingFee) || 0;
+        const freeByThreshold = (groupShip === 0 && g.itemsTotal > 0 && cfg.threshold > 0 && g.itemsTotal >= cfg.threshold);
+        chrono.forEach(function (o, i) {
+          let ship = 0;
+          let label = '';
+          if (groupShip > 0 && i === 0) {
+            ship = groupShip;
+            label = formatWon(ship);
+          } else if (groupShip > 0) {
+            ship = 0;
+            label = '0원 (묶음포함)';
+          } else if (freeByThreshold) {
+            ship = 0;
+            label = '0원 (무료배송)';
+          } else {
+            ship = 0;
+            label = formatWon(0);
+          }
+          byOrder[orderAllocKey(o)] = {
+            groupKey: g.key,
+            seq: i + 1,                        // 1 = 묶음 첫 주문(가장 오래된 주문)
+            groupCount: chrono.length,
+            groupShippingFee: groupShip,
+            isFirstInGroup: i === 0,
+            displayShipping: ship,
+            displayTotal: (Number(o.subtotal) || 0) + ship,
+            shippingLabel: label
+          };
+        });
+      });
+      return { cfg: cfg, groups: groups, byOrder: byOrder };
+    }
+
+    /** 주문의 묶음 기준 표시 합계 (할당 정보 없으면 원본 total) */
+    function allocatedOrderTotal(o, allocation) {
+      const a = (allocation && allocation.byOrder) ? allocation.byOrder[orderAllocKey(o)] : null;
+      return a ? a.displayTotal : (Number(o.total) || 0);
+    }
+
     function groupSettlementMessage(g) {
       const brand = (state.adminSettings && state.adminSettings.brandName) || '쇼핑백라이브';
       const nm = g.name || '고객';
@@ -1071,13 +1150,14 @@
       '</div>';
     }
 
-    function renderGroupSettlements(ordersDesc) {
+    function renderGroupSettlements(ordersDesc, allocation) {
       const listEl = document.getElementById('adminGroupsList');
       const cardEl = document.getElementById('adminGroupCard');
       const sumEl = document.getElementById('adminGroupSummary');
       const cntEl = document.getElementById('adminGroupCount');
       if (!listEl) return;
-      const groups = buildOrderGroups(ordersDesc || []);
+      const alloc = allocation || buildOrderAllocations(ordersDesc || []);
+      const groups = alloc.groups;
       lastOrderGroups = groups;
       if (!groups.length) {
         // 주문이 없으면 묶음 정산 카드는 숨김 (아래 '손님별 주문/정산 내역' 카드에 빈 안내 1번만 표시)
@@ -1108,13 +1188,15 @@
       const el = document.getElementById('adminOrdersList');
       const stats = document.getElementById('adminOrderStats');
       const orders = state.adminOrders.slice().reverse(); // 최신순
-      renderGroupSettlements(orders); // [v7.1] 고객별 묶음 정산 요약 카드
+      const allocation = buildOrderAllocations(orders); // [v7.2] 묶음 기준 주문별 표시 배송비·표시 합계
+      renderGroupSettlements(orders, allocation); // [v7.1] 고객별 묶음 정산 요약 카드
       if (!orders.length) {
         el.innerHTML = '<div class="text-center py-8 text-xs text-gray-400">접수된 주문이 없습니다.</div>';
         stats.textContent = '';
         return;
       }
-      const totalSum = orders.reduce(function (s, o) { return s + (Number(o.total) || 0); }, 0);
+      // [v7.2] 상단 합계 = 묶음 기준 실제 입금 합계 (주문별 표시 합계의 합)
+      const totalSum = orders.reduce(function (s, o) { return s + allocatedOrderTotal(o, allocation); }, 0);
       const unpaidCnt = orders.filter(function (o) { return o.paid !== 'Y'; }).length;
       stats.textContent = '전체 ' + orders.length + '건 · 합계 ' + formatWon(totalSum) + (unpaidCnt ? ' · 입금대기 ' + unpaidCnt + '건' : ' · 모두 입금확인');
 
@@ -1128,9 +1210,10 @@
 
       el.innerHTML = keys.map(function (k) {
         const g = groups[k];
-        const sum = g.orders.reduce(function (s, o) { return s + (Number(o.total) || 0); }, 0);
+        // [v7.2] 그룹 합계도 개별 주문 카드의 표시 합계(묶음 배송비 반영) 합과 일치시킴
+        const sum = g.orders.reduce(function (s, o) { return s + allocatedOrderTotal(o, allocation); }, 0);
         const unpaid = g.orders.filter(function (o) { return o.paid !== 'Y'; }).length;
-        const inner = g.orders.map(orderCardHtml).join('');
+        const inner = g.orders.map(function (o) { return orderCardHtml(o, allocation.byOrder[orderAllocKey(o)]); }).join('');
         return '<div class="border border-gray-200 rounded-2xl p-3 bg-gray-50/70 space-y-2 text-xs">' +
           '<div class="flex justify-between items-start gap-2">' +
             '<div class="min-w-0">' +
