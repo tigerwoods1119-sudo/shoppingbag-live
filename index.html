@@ -849,7 +849,7 @@
 
     function myOrderBundleKey(o) {
       if (o && o.orderNo) return 'no:' + o.orderNo;
-      return 'dt:' + ((o && o.dateTime) || '');
+      return 'x:' + [((o && (o.createdAt || o.dateTime)) || ''), (o && o.subtotal), (o && o.total), (o && o.qty)].join('|');
     }
 
     /** 접수된 내 주문 → 같은 날(KST) 묶음별 정산 (화면 표시용)
