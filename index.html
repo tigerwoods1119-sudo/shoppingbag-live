@@ -8,6 +8,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>쇼핑백라이브 주문하기</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- [v6.5] 카카오(다음) 우편번호 서비스 — 무료 공식 스크립트 (가입·API 키 불필요, 주소 찾기 레이어 모달용) -->
+  <script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
   <!-- Supabase JS SDK: 상품 변경 Realtime 구독용 (로드 실패해도 30초 자동 새로고침으로 동작) -->
   <script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onload="window.__onSupabaseSdkLoaded && window.__onSupabaseSdkLoaded()"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
@@ -133,7 +135,10 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-gray-700 mb-1">주소 <span class="text-red-500">*</span></label>
-          <input id="delAddress" type="text" placeholder="도로명·건물명 입력" class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-deepgreen/30 focus:border-deepgreen" />
+          <div class="flex items-center gap-2">
+            <input id="delAddress" type="text" placeholder="도로명·건물명 입력" class="flex-1 min-w-0 px-3 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-deepgreen/30 focus:border-deepgreen" />
+            <button type="button" id="btnSearchAddress" class="px-3 py-2.5 text-xs font-extrabold rounded-xl bg-emerald-50 border border-deepgreen text-deepgreen hover:bg-emerald-100 shrink-0 transition active:scale-95">주소 찾기</button>
+          </div>
         </div>
         <div>
           <label class="block text-xs font-bold text-gray-700 mb-1">상세주소</label>
@@ -152,6 +157,18 @@
       <button type="button" id="btnSaveDelivery" class="w-full py-3 rounded-2xl bg-deepgreen hover:bg-deepgreen-dark text-white text-sm font-extrabold shadow-md transition">
         배송지 저장하고 시작하기
       </button>
+    </div>
+  </div>
+
+  <!-- 모달 1-1: 주소 찾기 (카카오/다음 우편번호 — 인페이지 레이어 모달, 팝업 차단 없음) -->
+  <div id="postcodeModal" class="fixed inset-0 z-[60] bg-black/60 hidden items-center justify-center p-3">
+    <div class="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100 shrink-0">
+        <h3 class="text-base font-extrabold text-gray-900">주소 찾기</h3>
+        <button type="button" id="btnClosePostcode" aria-label="주소 찾기 닫기" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold flex items-center justify-center">×</button>
+      </div>
+      <div id="postcodeLayer" class="w-full" style="height: 460px; max-height: 72vh;"></div>
+      <p class="px-4 py-2 text-[11px] text-gray-500 shrink-0">주소를 찾지 못하면 닫고 주소 칸에 직접 입력해 주세요.</p>
     </div>
   </div>
 
@@ -199,7 +216,9 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 손님 주문 시스템 v6.4 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.5 (GitHub Pages + Supabase 실시간 DB)
+    //    · [v6.5] 배송지 입력: '주소 찾기' 버튼 → 카카오(다음) 우편번호 인페이지 레이어 모달
+    //             → 클릭한 주소를 '(우편번호) 도로명 전체주소'로 자동 입력 + 상세주소로 포커스 이동
     //    · [v6.4] 내 정산서: 같은 날(KST) 접수 주문은 묶음배송 기준으로 배송비·총액 표시
     //             (같은 날 묶음 기준) · 문자 전송 버튼 제거
     //  - 상품: Supabase products 테이블 실시간 조회 (실패 시 ./products.json 대체)
@@ -1182,9 +1201,50 @@
       modal.classList.add('flex');
     }
     function closeDeliveryModal() {
+      closePostcodeModal(); // [v6.5] 열려 있던 주소 찾기 레이어도 함께 닫기
       const modal = document.getElementById('deliveryModal');
       modal.classList.add('hidden');
       modal.classList.remove('flex');
+    }
+
+    // [v6.5] 주소 찾기 — 카카오(다음) 우편번호 서비스 인페이지 레이어 모달 (팝업 차단 없음)
+    function closePostcodeModal() {
+      const modal = document.getElementById('postcodeModal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      const layer = document.getElementById('postcodeLayer');
+      if (layer) layer.innerHTML = '';
+    }
+    function openPostcodeModal() {
+      // 스크립트 로드 실패 시: 기존처럼 주소 직접 입력 가능하도록 안내만 하고 물러난다
+      if (!(window.daum && window.daum.Postcode)) {
+        showToast('주소 검색을 불러오지 못했습니다. 주소 칸에 직접 입력해 주세요.');
+        return;
+      }
+      const modal = document.getElementById('postcodeModal');
+      const layer = document.getElementById('postcodeLayer');
+      layer.innerHTML = '';
+      try {
+        new window.daum.Postcode({
+          oncomplete: function (data) {
+            const zone = data.zonecode || '';
+            const road = data.roadAddress || data.jibunAddress || data.address || '';
+            document.getElementById('delAddress').value = (zone ? '(' + zone + ') ' : '') + road;
+            closePostcodeModal();
+            const detail = document.getElementById('delDetail');
+            if (detail) detail.focus(); // 상세주소(동·호수) 입력 자리로 포커스 이동
+          },
+          width: '100%',
+          height: '100%'
+        }).embed(layer);
+      } catch (e) {
+        closePostcodeModal();
+        showToast('주소 검색을 불러오지 못했습니다. 주소 칸에 직접 입력해 주세요.');
+        return;
+      }
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
     }
 
     // =====================================================================
@@ -1283,6 +1343,11 @@
       // ---- 배송지 ----
       document.getElementById('btnChangeDelivery').addEventListener('click', function () { openDeliveryModal(true); });
       document.getElementById('btnCloseDelivery').addEventListener('click', closeDeliveryModal);
+      document.getElementById('btnSearchAddress').addEventListener('click', openPostcodeModal);
+      document.getElementById('btnClosePostcode').addEventListener('click', closePostcodeModal);
+      document.getElementById('postcodeModal').addEventListener('click', function (e) {
+        if (e.target === this) closePostcodeModal();
+      });
       document.querySelectorAll('.del-tag-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
           selectedTag = btn.dataset.tag;
