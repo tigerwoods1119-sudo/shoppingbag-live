@@ -121,6 +121,18 @@
 
     <!-- 탭 1: 상품 관리 -->
     <section id="adminTabProducts" class="space-y-3">
+      <!-- [v6.2 추가] 방송 시작 준비: 전체 숨김 · 전체 노출 -->
+      <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-2.5">
+        <div>
+          <h2 class="text-sm sm:text-base font-extrabold text-gray-900">방송 시작 준비</h2>
+          <p class="text-[11px] sm:text-xs text-gray-500 mt-0.5">버튼 한 번으로 모든 상품의 노출을 끄거나 다시 켤 수 있습니다. 상품 데이터는 지워지지 않습니다.</p>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="btnAdminHideAll" class="py-2.5 text-xs sm:text-sm font-extrabold rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition">전체 숨김 (방송 시작)</button>
+          <button type="button" id="btnAdminShowAll" class="py-2.5 text-xs sm:text-sm font-extrabold rounded-xl bg-deepgreen hover:bg-deepgreen-dark text-white transition">전체 노출</button>
+        </div>
+      </div>
+
       <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-2.5">
         <div>
           <h2 class="text-sm sm:text-base font-extrabold text-gray-900">실시간 상품 데이터 (Supabase DB)</h2>
@@ -563,7 +575,7 @@
         if (!res.ok) throw new Error('상품 조회 실패 (' + res.status + ')');
         return res.json();
       }).then(function (arr) {
-        if (!Array.isArray(arr) || !arr.length) throw new Error('상품이 없습니다.');
+        if (!Array.isArray(arr)) throw new Error('상품이 없습니다.');
         return arr.map(normalizePublicProduct);
       }).catch(function (err) {
         return fetchProductsFromJson().catch(function () { throw err; });
@@ -791,6 +803,12 @@
             const st = (res && res.settings) || {};
             return { ok: true, settings: Object.assign({}, mapDbSettings(st), { adminPw: st.adminPin || '' }) };
           }));
+        }
+        if (fnName === 'adminSetAllVisible') {
+          return fail(supaRpc('admin_set_all_visible', {
+            p_pin: String(args[0] || ''),
+            p_visible: !!args[1]
+          }).then(function (res) { return { ok: true, count: Number(res) || 0 }; }));
         }
         return Promise.resolve({ ok: false, error: '지원하지 않는 요청입니다: ' + fnName });
       } catch (err) {
@@ -1685,6 +1703,34 @@
       });
     }
 
+    // ---------- [v6.2 추가] 방송 시작 준비: 전체 숨김 / 전체 노출 (visible 컬럼만 일괄 변경, 상품 데이터 무손실) ----------
+    let adminAllVisBusy = false;
+    function adminToggleAllVisible(visible) {
+      if (!state.adminPin) { showToast('관리자 인증이 필요합니다.'); return; }
+      if (adminAllVisBusy) return;
+      const total = state.adminProducts.length;
+      const msg = visible
+        ? '모든 상품을 손님 화면에 다시 표시할까요?'
+        : total + '개 상품을 손님 화면에서 모두 숨길까요?\n데이터는 지워지지 않고, 체크하면 바로 다시 올라갑니다.';
+      askConfirm(msg, visible ? '전체 노출' : '전체 숨김').then(function (yes) {
+        if (!yes) return;
+        adminAllVisBusy = true;
+        showToast(visible ? '전체 노출 중...' : '전체 숨김 중...');
+        serverCall('adminSetAllVisible', state.adminPin, visible).then(function (res) {
+          adminAllVisBusy = false;
+          if (!res || !res.ok) {
+            showToast((res && res.error) || (visible ? '전체 노출 실패' : '전체 숨김 실패'));
+            return loadAdminAll(false, true);
+          }
+          showToast(visible ? '전체 노출 완료 (모든 상품 다시 표시)' : '전체 숨김 완료 (방송 시작 준비 끝)');
+          return loadAdminAll(false, true).then(function () { refreshPublicQuiet(false); });
+        }).catch(function (err) {
+          adminAllVisBusy = false;
+          showToast(err && err.message ? err.message : '오류');
+        });
+      });
+    }
+
     // =====================================================================
     //  공개 데이터 새로고침
     // =====================================================================
@@ -1866,6 +1912,9 @@
       document.getElementById('btnAdminReload').addEventListener('click', function () {
         loadAdminAll(false).then(function () { showToast('상품 새로고침 완료'); });
       });
+      // [v6.2 추가] 방송 시작 준비: 전체 숨김 / 전체 노출
+      document.getElementById('btnAdminHideAll').addEventListener('click', function () { adminToggleAllVisible(false); });
+      document.getElementById('btnAdminShowAll').addEventListener('click', function () { adminToggleAllVisible(true); });
 
       document.getElementById('btnCloseProductModal').addEventListener('click', closeProductModal);
       document.getElementById('btnSaveProd').addEventListener('click', saveProductModal);
@@ -1959,6 +2008,25 @@
     //  시작
     // =====================================================================
     // ---------- Supabase Realtime: products 변경 시 손님 화면 즉시 반영 (폴링은 백업) ----------
+    // [v6.2 추가] 전체 노출처럼 짧은 시간에 수백 개 상품이 한꺼번에 바뀔 때는 이벤트마다 새로고침하지 않고 합쳐서 한 번만 새로고침
+    let productRefreshTimer = null;
+    let productRefreshRunning = false;
+    let productRefreshPending = false;
+    function scheduleProductRefresh() {
+      if (productRefreshRunning) { productRefreshPending = true; return; }
+      if (productRefreshTimer) return;
+      productRefreshTimer = setTimeout(function () {
+        productRefreshTimer = null;
+        productRefreshRunning = true;
+        refreshPublicQuiet(false).then(function () {
+          productRefreshRunning = false;
+          if (productRefreshPending) {
+            productRefreshPending = false;
+            scheduleProductRefresh();
+          }
+        });
+      }, 500);
+    }
     function setupRealtime() {
       if (!SUPA_ENABLED || !window.supabase || !window.supabase.createClient) return;
       if (window.__sbChannel) return;
@@ -1967,7 +2035,7 @@
         window.__sbChannel = window.__sbClient
           .channel('shoppingbag_products_live')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, function () {
-            refreshPublicQuiet(false);
+            scheduleProductRefresh();
           })
           .subscribe();
       } catch (e) { /* 실패해도 30초 자동 새로고침이 대신 반영 */ }
