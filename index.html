@@ -217,7 +217,9 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 손님 주문 시스템 v6.7 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.7a (GitHub Pages + Supabase 실시간 DB)
+    //    · [v6.7a] 내 주문 매칭 보완: 전화번호는 숫자만 비교(하이픈·공백 무관), 서버 전화번호 표기가 달라도
+    //             이 기기의 기존 표기를 유지해 동기화 뒤에도 '접수된 내 주문'에서 빠지지 않도록 함
     //    · [v6.7] 내 정산서(접수된 내 주문): 관리자가 부분 취소·전체 취소·입금 확인한 최신 DB 상태를
     //             get_my_orders_sync RPC 로 받아 접수된 내 주문·localStorage 에 자동 반영
     //             (부분 취소된 수량·품목·금액, 전체 취소된 주문 제거 → 묶음배송 재계산, 입금확인 배지,
@@ -464,7 +466,14 @@
     function loadLocalOrders() { const a = readJsonLS(LS_ORDERS_KEY); return Array.isArray(a) ? a : []; }
     function saveLocalOrders(a) { writeJsonLS(LS_ORDERS_KEY, a); }
     function getLocalMyOrders(name, phone) {
-      return loadLocalOrders().filter(function (o) { return o.name === name && o.phone === phone; });
+      // [v6.7a] 전화번호는 숫자만 비교 — DB 저장 번호와 입력 표기의 하이픈 유무가 달라도 같은 내 주문으로 매칭
+      const pDig = String(phone == null ? '' : phone).replace(/\D/g, '');
+      return loadLocalOrders().filter(function (o) {
+        if (o.name !== name) return false;
+        const oDig = String(o.phone == null ? '' : o.phone).replace(/\D/g, '');
+        if (pDig && oDig) return oDig === pDig;
+        return o.phone === phone;
+      });
     }
 
     /** [v6.6] 주문 DB에 저장하는 주소 문자열: 도로명 주소 + 상세주소 */
@@ -850,6 +859,7 @@
         const cur = Number(o[key]);
         if (o[key] === undefined || o[key] === null || o[key] === '' || cur !== next) { o[key] = next; changed = true; }
       }
+      function digPhone(v) { return String(v == null ? '' : v).replace(/\D/g, ''); }
       // 주문 시각: 같은 시각이면 문자열 표현이 조금 달라도 변경으로 보지 않음
       const tOld = Date.parse(String(o.createdAt || ''));
       const tNew = Date.parse(String(r.createdAt || ''));
@@ -873,7 +883,9 @@
       setStr('paid', String(r.paid) === 'Y' ? 'Y' : 'N');
       setStr('name', r.name != null ? r.name : o.name);
       setStr('nickname', r.nickname != null ? r.nickname : o.nickname);
-      setStr('phone', r.phone != null ? r.phone : o.phone);
+      // [v6.7a] 전화번호: 숫자만 같으면 이 기기의 기존 표기 유지(하이픈 차이를 변경으로 보지 않게), 숫자가 다르면 서버 값으로
+      const srvPhone = r.phone != null ? String(r.phone) : '';
+      if (srvPhone && digPhone(srvPhone) !== digPhone(o.phone)) setStr('phone', srvPhone);
       setStr('address', r.address != null ? r.address : o.address);
       setStr('memo', r.memo != null ? r.memo : o.memo);
       return changed;
