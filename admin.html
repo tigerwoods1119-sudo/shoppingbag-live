@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 쇼핑백라이브 관리자 전용 v7.4 (GitHub Pages + Supabase 실시간 DB) -->
+<!-- 쇼핑백라이브 관리자 전용 v7.5 (GitHub Pages + Supabase 실시간 DB) -->
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -287,6 +287,23 @@
     </div>
   </div>
 
+  <!-- 모달 3: [v7.5] 부분 취소 (품목별 수량 − / + / 삭제 · 변경 후 상품 합계 미리보기) -->
+  <div id="partialModal" class="fixed inset-0 z-50 bg-black/60 hidden items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between gap-2">
+        <h3 id="partialModalTitle" class="text-base font-extrabold text-gray-900">부분 취소</h3>
+        <button type="button" id="btnClosePartialModal" class="w-8 h-8 rounded-full bg-gray-100 text-gray-600 font-bold shrink-0">×</button>
+      </div>
+      <p class="text-[11px] text-gray-500 leading-relaxed">수량을 줄이거나 품목을 빼고 <span class="font-bold text-deepgreen">변경 저장</span>을 누르면 주문 금액이 다시 계산됩니다.<br/>모든 품목을 비우고 저장하면 주문 전체가 취소됩니다.</p>
+      <div id="partialItemsList" class="space-y-2"></div>
+      <div id="partialSummary" class="bg-deepgreen-soft rounded-xl p-3 space-y-1 text-xs"></div>
+      <div class="flex gap-2 pt-1">
+        <button type="button" id="btnPartialModalCancel" class="flex-1 py-2.5 text-xs font-bold rounded-xl bg-gray-100 text-gray-700">취소</button>
+        <button type="button" id="btnPartialModalSave" class="flex-1 py-2.5 text-xs font-extrabold rounded-xl bg-rose-600 hover:bg-rose-700 text-white">변경 저장</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 로딩 / 오류 오버레이 -->
   <div id="loadingOverlay" class="fixed inset-0 z-[70] bg-white/95 backdrop-blur-sm hidden items-center justify-center p-6">
     <div class="text-center space-y-2 max-w-sm">
@@ -301,7 +318,7 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 관리자 전용 v7.4 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 관리자 전용 v7.5 (GitHub Pages + Supabase 실시간 DB)
     //  - 전용 주소: /shoppingbag-live/admin.html (검색엔진 noindex, nofollow)
     //  - 로그인: 관리자 PIN 검증은 DB(admin_get_all RPC)에서
     //  - 이 기기 자동 로그인: localStorage 에 PIN 을 저장해 두고 다음 방문 때
@@ -331,6 +348,8 @@
     let confirmResolve = null;
     let adminAllVisBusy = false;
     let loggingIn = false;
+    let partialEdit = null;      // [v7.5] 부분 취소 모달 편집 상태
+    let orderCancelBusy = false; // [v7.5] 전체 취소 처리 중 중복 클릭 방지
 
     const FALLBACK_IMG = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(
       "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'><rect fill='#e9f2ee' width='200' height='200'/><text fill='#1b4332' font-family='sans-serif' font-size='16' font-weight='bold' x='50%' y='50%' text-anchor='middle' dominant-baseline='middle'>쇼핑백라이브</text></svg>"
@@ -547,6 +566,49 @@
             p_pin: String(args[0] || ''),
             p_visible: !!args[1]
           }).then(function (res) { return { ok: true, count: Number(res) || 0 }; }));
+        }
+        // [v7.5] 주문 전체 취소(1건) · 묶음 전체 취소 · 부분 취소(품목 수량 변경/삭제)
+        if (fnName === 'adminDeleteOrder') {
+          const orderNo = args[1];
+          const ord = state.adminOrders.find(function (o) { return o.orderNo === orderNo; });
+          if (!ord || !ord.id) return Promise.resolve({ ok: false, error: '주문을 찾을 수 없습니다.' });
+          return fail(supaRpc('admin_delete_order', {
+            p_pin: String(args[0] || ''),
+            p_order_id: Number(ord.id)
+          }).then(function (res) {
+            return { ok: true, deleted: true, id: (res && res.id) || ord.id, orderNo: (res && res.orderNo) || orderNo };
+          }));
+        }
+        if (fnName === 'adminDeleteOrders') {
+          const ids = (Array.isArray(args[1]) ? args[1] : []).map(Number).filter(function (n) { return isFinite(n) && n > 0; });
+          if (!ids.length) return Promise.resolve({ ok: false, error: '취소할 주문이 없습니다.' });
+          return fail(supaRpc('admin_delete_orders', {
+            p_pin: String(args[0] || ''),
+            p_order_ids: ids
+          }).then(function (res) {
+            return { ok: true, deleted: true, deletedCount: Number(res && res.deletedCount) || 0, orderNos: (res && res.orderNos) || [] };
+          }));
+        }
+        if (fnName === 'adminUpdateOrderItems') {
+          const target = args[1] || {};
+          const orderId = Number((target && typeof target === 'object' && target.id !== undefined) ? target.id : target);
+          if (!orderId) return Promise.resolve({ ok: false, error: '주문을 찾을 수 없습니다.' });
+          const items = (Array.isArray(target.items) ? target.items : []).map(function (it) {
+            return { id: it.id, name: it.name, qty: Number(it.qty) || 0 };
+          });
+          return fail(supaRpc('admin_update_order_items', {
+            p_pin: String(args[0] || ''),
+            p_order_id: orderId,
+            p_items: items
+          }).then(function (res) {
+            if (!res || res.ok === false) return { ok: false, error: (res && res.error) || '부분 취소 저장에 실패했습니다.' };
+            return {
+              ok: true, deleted: !!res.deleted, id: res.id, orderNo: res.orderNo,
+              items: res.items || [], totalQty: Number(res.totalQty) || 0,
+              itemsTotal: Number(res.itemsTotal) || 0, shippingFee: Number(res.shippingFee) || 0,
+              grandTotal: Number(res.grandTotal) || 0
+            };
+          }));
         }
         return Promise.resolve({ ok: false, error: '지원하지 않는 요청입니다: ' + fnName });
       } catch (err) {
@@ -898,6 +960,11 @@
           '<span class="px-2 py-0.5 rounded-lg font-extrabold ' + (paid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800') + '">' + (paid ? '입금확인 ✓' : '입금대기') + '</span>' +
           '<button type="button" data-paid="' + esc(o.orderNo) + '" class="px-3 py-1.5 rounded-lg font-extrabold transition ' + (paid ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-deepgreen text-white hover:bg-deepgreen-dark') + '">' + (paid ? '입금확인 취소' : '입금확인 처리') + '</button>' +
         '</div>' +
+        // [v7.5] 개별 주문 부분 취소 · 전체 취소 버튼
+        '<div class="flex flex-wrap justify-end gap-1.5 pt-1">' +
+          '<button type="button" data-partial-cancel="' + esc(o.orderNo) + '" class="px-2.5 py-1.5 rounded-lg font-extrabold bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 active:scale-95 transition">부분 취소</button>' +
+          '<button type="button" data-cancel-order="' + esc(o.orderNo) + '" class="px-2.5 py-1.5 rounded-lg font-extrabold bg-rose-50 border border-rose-300 text-rose-700 hover:bg-rose-100 active:scale-95 transition">전체 취소</button>' +
+        '</div>' +
       '</div>';
     }
 
@@ -1174,6 +1241,7 @@
         '<div class="flex flex-wrap items-center justify-end gap-1.5">' +
           '<button type="button" data-copy-contact="' + idx + '" class="px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold hover:bg-slate-200 active:scale-95 transition">배송지 복사</button>' +
           '<button type="button" data-copy-group="' + idx + '" class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-300 text-deepgreen font-extrabold hover:bg-emerald-100 active:scale-95 transition">정산 복사</button>' +
+          '<button type="button" data-cancel-group="' + idx + '" class="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 font-extrabold hover:bg-rose-100 active:scale-95 transition">전체 취소</button>' +
         '</div>' +
       '</div>';
     }
@@ -1445,6 +1513,213 @@
       });
     }
 
+
+    // =====================================================================
+    //  [v7.5] 주문 전체 취소 · 부분 취소
+    //   - 개별 주문 전체 취소  : admin_delete_order RPC (주문 1건 삭제)
+    //   - 고객별 묶음 전체 취소: admin_delete_orders RPC (묶음 주문 함께 삭제)
+    //   - 부분 취소            : admin_update_order_items RPC (품목 수량·삭제 → 합계·배송비 재계산)
+    //     · 모든 품목이 빠진 채 저장하면 확인 후 주문 전체 취소로 처리
+    //   - 처리 후 state.adminOrders 를 갱신하고 renderAdminOrders() 로
+    //     묶음 정산 카드·개별 카드·전체 합계·정산/배송지 복사 문구까지 한 번에 재계산
+    // =====================================================================
+    function findOrderByNo(orderNo) {
+      return state.adminOrders.find(function (o) { return o.orderNo === orderNo; }) || null;
+    }
+
+    function removeOrdersFromState(ids) {
+      const set = {};
+      (ids || []).forEach(function (id) { set[Number(id)] = true; });
+      state.adminOrders = state.adminOrders.filter(function (o) { return !set[Number(o.id)]; });
+      renderAdminOrders();
+    }
+
+    function cancelOrderByNo(orderNo) {
+      const o = findOrderByNo(orderNo);
+      if (!o) { showToast('주문을 찾을 수 없습니다.'); return; }
+      if (orderCancelBusy) return;
+      askConfirm('주문번호 ' + o.orderNo + ' 전체를 취소할까요?\n취소하면 복구할 수 없어요.', '전체 취소').then(function (yes) {
+        if (!yes) return;
+        orderCancelBusy = true;
+        serverCall('adminDeleteOrder', state.adminPin, o.orderNo).then(function (res) {
+          orderCancelBusy = false;
+          if (!res || !res.ok) { showToast((res && res.error) || '주문 취소 실패'); return; }
+          removeOrdersFromState([o.id]);
+          showToast('주문번호 ' + o.orderNo + ' 전체를 취소했습니다.');
+          return loadAdminAll(true);
+        }).catch(function (err) {
+          orderCancelBusy = false;
+          showToast(err && err.message ? err.message : '오류');
+        });
+      });
+    }
+
+    function cancelGroupOrders(idx) {
+      const g = lastOrderGroups[idx];
+      if (!g) return;
+      const ids = (g.orders || []).map(function (o) { return Number(o.id); }).filter(function (n) { return n > 0; });
+      if (!ids.length) { showToast('취소할 주문이 없습니다.'); return; }
+      if (orderCancelBusy) return;
+      const nm = String(g.name || '').trim() || String(g.nickname || '').trim() || '고객';
+      askConfirm(nm + '님 주문 ' + ids.length + '건을 모두 취소할까요? 취소하면 복구할 수 없어요.', '전체 취소').then(function (yes) {
+        if (!yes) return;
+        orderCancelBusy = true;
+        serverCall('adminDeleteOrders', state.adminPin, ids).then(function (res) {
+          orderCancelBusy = false;
+          if (!res || !res.ok) { showToast((res && res.error) || '주문 취소 실패'); return loadAdminAll(true); }
+          removeOrdersFromState(ids);
+          showToast(nm + '님 주문 ' + (Number(res.deletedCount) || ids.length) + '건을 모두 취소했습니다.');
+          return loadAdminAll(true);
+        }).catch(function (err) {
+          orderCancelBusy = false;
+          showToast(err && err.message ? err.message : '오류');
+        });
+      });
+    }
+
+    // ---------- 부분 취소 모달 ----------
+    function openPartialModal(orderNo) {
+      const o = findOrderByNo(orderNo);
+      if (!o) { showToast('주문을 찾을 수 없습니다.'); return; }
+      const src = (Array.isArray(o.items) && o.items.length) ? o.items : [];
+      if (!src.length) { showToast('이 주문은 품목 정보가 없어 부분 취소를 할 수 없습니다.'); return; }
+      partialEdit = {
+        orderNo: o.orderNo,
+        orderId: Number(o.id) || 0,
+        items: src.map(function (it) {
+          return {
+            id: (it.id !== undefined && it.id !== null && it.id !== '') ? Number(it.id) : null,
+            name: String(it.name || ''),
+            price: Number(it.price) || 0,
+            qty: Math.max(1, Math.round(Number(it.qty) || 1))
+          };
+        })
+      };
+      renderPartialModal();
+      const m = document.getElementById('partialModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closePartialModal() {
+      partialEdit = null;
+      const listEl = document.getElementById('partialItemsList');
+      const sumEl = document.getElementById('partialSummary');
+      if (listEl) listEl.innerHTML = '';
+      if (sumEl) sumEl.innerHTML = '';
+      const m = document.getElementById('partialModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function partialEditTotals() {
+      let kinds = 0, qty = 0, total = 0;
+      if (partialEdit) {
+        partialEdit.items.forEach(function (it) {
+          kinds += 1;
+          qty += Number(it.qty) || 0;
+          total += (Number(it.price) || 0) * (Number(it.qty) || 0);
+        });
+      }
+      return { kinds: kinds, qty: qty, total: total };
+    }
+
+    function renderPartialModal() {
+      if (!partialEdit) return;
+      document.getElementById('partialModalTitle').textContent = '부분 취소 · ' + partialEdit.orderNo;
+      const listEl = document.getElementById('partialItemsList');
+      if (!partialEdit.items.length) {
+        listEl.innerHTML = '<div class="text-center py-6 px-3 text-xs text-gray-400 bg-gray-50 rounded-xl border border-dashed border-gray-200">모든 품목이 빠졌습니다.<br/>[변경 저장]을 누르면 주문 전체가 취소됩니다.</div>';
+      } else {
+        listEl.innerHTML = partialEdit.items.map(function (it, idx) {
+          return '<div class="bg-gray-50 rounded-xl border border-gray-100 p-2.5 space-y-1.5">' +
+            '<div class="flex justify-between items-start gap-2">' +
+              '<div class="text-xs font-bold text-gray-800 min-w-0">' + esc(it.name) + '</div>' +
+              '<div class="text-xs font-extrabold text-deepgreen shrink-0">' + formatWon(it.price * it.qty) + '</div>' +
+            '</div>' +
+            '<div class="flex justify-between items-center gap-2">' +
+              '<span class="text-[11px] text-gray-500">' + formatWon(it.price) + ' × ' + it.qty + '개</span>' +
+              '<div class="flex items-center gap-1">' +
+                '<button type="button" data-pq-step="-1" data-pidx="' + idx + '" class="w-7 h-7 rounded-lg bg-white border border-gray-300 text-gray-700 font-extrabold">−</button>' +
+                '<span class="w-7 text-center text-xs font-extrabold text-gray-900">' + it.qty + '</span>' +
+                '<button type="button" data-pq-step="1" data-pidx="' + idx + '" class="w-7 h-7 rounded-lg bg-white border border-gray-300 text-gray-700 font-extrabold">+</button>' +
+                '<button type="button" data-pitem-del="' + idx + '" class="ml-1 px-2 h-7 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">삭제</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+      }
+      const t = partialEditTotals();
+      document.getElementById('partialSummary').innerHTML =
+        '<div class="flex justify-between items-center gap-2"><span class="text-gray-600 font-bold">변경 후 상품 합계 (' + t.kinds + '종 · ' + t.qty + '개)</span>' +
+        '<span class="text-base font-extrabold text-deepgreen shrink-0">' + formatWon(t.total) + '</span></div>' +
+        '<div class="text-[10px] text-gray-500">저장하면 배송비·묶음 배송비·전체 합계가 다시 계산됩니다.</div>';
+    }
+
+    function stepPartialItem(idx, delta) {
+      if (!partialEdit) return;
+      const it = partialEdit.items[idx];
+      if (!it) return;
+      const next = (Number(it.qty) || 0) + delta;
+      if (next < 1) {
+        partialEdit.items.splice(idx, 1); // 1개에서 − 를 누르면 품목 삭제
+      } else {
+        it.qty = Math.min(999, next);
+      }
+      renderPartialModal();
+    }
+
+    function deletePartialItem(idx) {
+      if (!partialEdit) return;
+      partialEdit.items.splice(idx, 1);
+      renderPartialModal();
+    }
+
+    function savePartialModal() {
+      if (!partialEdit) return;
+      const o = findOrderByNo(partialEdit.orderNo);
+      if (!o) { showToast('주문을 찾을 수 없습니다.'); closePartialModal(); return; }
+      const edit = partialEdit;
+      const payloadItems = edit.items.map(function (it) { return { id: it.id, name: it.name, qty: it.qty }; });
+
+      // 모든 품목이 삭제된 상태로 저장 → 확인 후 주문 전체 취소
+      if (!payloadItems.length) {
+        closePartialModal();
+        cancelOrderByNo(o.orderNo);
+        return;
+      }
+
+      // 바뀐 수량이 없으면 그대로 닫기
+      const beforeKey = (Array.isArray(o.items) ? o.items : []).map(function (it) { return String(it.name || '') + '|' + (Number(it.qty) || 0); }).sort().join(';');
+      const afterKey = payloadItems.map(function (it) { return String(it.name || '') + '|' + it.qty; }).sort().join(';');
+      if (beforeKey === afterKey) {
+        closePartialModal();
+        showToast('변경된 수량이 없습니다.');
+        return;
+      }
+
+      serverCall('adminUpdateOrderItems', state.adminPin, { id: edit.orderId, orderNo: o.orderNo, items: payloadItems }).then(function (res) {
+        if (!res || !res.ok) { showToast((res && res.error) || '부분 취소 저장에 실패했습니다.'); return; }
+        closePartialModal();
+        if (res.deleted) {
+          removeOrdersFromState([o.id]);
+          showToast('주문번호 ' + o.orderNo + ' 전체를 취소했습니다.');
+        } else {
+          o.items = res.items || payloadItems;
+          o.itemsText = o.items.length
+            ? o.items.map(function (it) { return it.name + ' × ' + it.qty + ' (' + formatWon(it.price) + ')'; }).join('\n')
+            : '';
+          o.qty = Number(res.totalQty) || 0;
+          o.subtotal = Number(res.itemsTotal) || 0;
+          o.shipping = Number(res.shippingFee) || 0;
+          o.total = Number(res.grandTotal) || 0;
+          renderAdminOrders();
+          showToast('부분 취소가 저장되었습니다. 합계를 다시 계산했습니다.');
+        }
+        return loadAdminAll(true);
+      }).catch(function (err) { showToast(err && err.message ? err.message : '오류'); });
+    }
+
     // =====================================================================
     //  이벤트 연결
     // =====================================================================
@@ -1511,6 +1786,11 @@
 
       // ---- 관리자 · 주문 ----
       document.getElementById('adminOrdersList').addEventListener('click', function (e) {
+        // [v7.5] 개별 주문 전체 취소 · 부분 취소
+        const cancelBtn = e.target.closest('[data-cancel-order]');
+        if (cancelBtn) { cancelOrderByNo(cancelBtn.getAttribute('data-cancel-order')); return; }
+        const partialBtn = e.target.closest('[data-partial-cancel]');
+        if (partialBtn) { openPartialModal(partialBtn.getAttribute('data-partial-cancel')); return; }
         const btn = e.target.closest('[data-paid]');
         if (!btn) return;
         const orderNo = btn.getAttribute('data-paid');
@@ -1534,6 +1814,9 @@
       });
       // [v7.1] 고객별 묶음 정산 · [v7.4] 정산 복사(품목·수량·금액 내역 + 합계 통합) · [v7.3a] 배송지(닉네임 ⇥ 전화번호 ⇥ 전체주소) 탭 구분 3칸 복사 버튼
       document.getElementById('adminGroupsList').addEventListener('click', function (e) {
+        // [v7.5] 고객별 묶음 정산 카드 '전체 취소' — 묶음 주문 전체 삭제
+        const cancelGroupBtn = e.target.closest('[data-cancel-group]');
+        if (cancelGroupBtn) { cancelGroupOrders(Number(cancelGroupBtn.getAttribute('data-cancel-group'))); return; }
         const contactBtn = e.target.closest('[data-copy-contact]');
         if (contactBtn) {
           const cIdx = Number(contactBtn.getAttribute('data-copy-contact'));
@@ -1563,6 +1846,17 @@
           showToast(ok ? '품목별 총계 복사 완료!' : '복사에 실패했습니다.');
         });
       });
+
+      // [v7.5] 부분 취소 모달 (품목 − / + / 삭제 · 취소 · 변경 저장)
+      document.getElementById('partialItemsList').addEventListener('click', function (e) {
+        const stepBtn = e.target.closest('[data-pq-step]');
+        if (stepBtn) { stepPartialItem(Number(stepBtn.getAttribute('data-pidx')), Number(stepBtn.getAttribute('data-pq-step'))); return; }
+        const delBtn = e.target.closest('[data-pitem-del]');
+        if (delBtn) { deletePartialItem(Number(delBtn.getAttribute('data-pitem-del'))); return; }
+      });
+      document.getElementById('btnClosePartialModal').addEventListener('click', closePartialModal);
+      document.getElementById('btnPartialModalCancel').addEventListener('click', closePartialModal);
+      document.getElementById('btnPartialModalSave').addEventListener('click', savePartialModal);
 
       // ---- 관리자 · 설정 ----
       document.getElementById('btnSaveSettings').addEventListener('click', function () {
@@ -1619,6 +1913,8 @@
         if (!av || av.classList.contains('hidden')) return;
         const pm = document.getElementById('productModal');
         if (pm && !pm.classList.contains('hidden')) return;
+        const pmc = document.getElementById('partialModal');
+        if (pmc && !pmc.classList.contains('hidden')) return;
         loadAdminAll(true);
       }, 30000);
 
