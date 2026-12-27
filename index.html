@@ -217,7 +217,11 @@
 
   <script>
     // =====================================================================
-    //  쇼핑백라이브 손님 주문 시스템 v6.6 (GitHub Pages + Supabase 실시간 DB)
+    //  쇼핑백라이브 손님 주문 시스템 v6.7 (GitHub Pages + Supabase 실시간 DB)
+    //    · [v6.7] 내 정산서(접수된 내 주문): 관리자가 부분 취소·전체 취소·입금 확인한 최신 DB 상태를
+    //             get_my_orders_sync RPC 로 받아 접수된 내 주문·localStorage 에 자동 반영
+    //             (부분 취소된 수량·품목·금액, 전체 취소된 주문 제거 → 묶음배송 재계산, 입금확인 배지,
+    //              실패 시 기존 localStorage 화면 유지)
     //    · [v6.6] 배송지 변경 저장 시: 이전 연락처가 같은 '입금 전(paid=false)' 본인 주문의
     //             이름·닉네임·연락처·주소를 update_my_order_address RPC 로 DB에 함께 반영
     //    · [v6.6] 내 정산서 '입금 계좌 안내' 글씨 확대 (제목 text-sm · 계좌번호 text-lg)
@@ -267,6 +271,7 @@
     let statementOpen = false;
     let submitting = false;
     let confirmResolve = null;
+    let myOrdersSyncNotice = ''; // [v6.7] DB 동기화로 취소·변경이 반영됐을 때 내 정산서 상단 안내
 
     const FALLBACK_IMG = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(
       "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'><rect fill='#e9f2ee' width='200' height='200'/><text fill='#1b4332' font-family='sans-serif' font-size='16' font-weight='bold' x='50%' y='50%' text-anchor='middle' dominant-baseline='middle'>쇼핑백라이브</text></svg>"
@@ -825,6 +830,112 @@
       };
     }
 
+    /** [v6.7] 주문 시각(ISO) → 손님 화면 표시용 문자열 (주문 접수 때와 같은 형식) */
+    function formatMyOrderDateTime(iso) {
+      const t = Date.parse(String(iso || ''));
+      if (isNaN(t)) return '';
+      return new Date(t).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+    }
+
+    /** [v6.7] get_my_orders_sync 응답 1건을 이 기기의 주문(o)에 반영. 실제로 달라진 게 있으면 true */
+    function mergeServerMyOrder(o, r) {
+      if (!o || !r) return false;
+      let changed = false;
+      function setStr(key, val) {
+        const next = String(val == null ? '' : val);
+        if (String(o[key] == null ? '' : o[key]) !== next) { o[key] = next; changed = true; }
+      }
+      function setNum(key, val) {
+        const next = Number(val) || 0;
+        const cur = Number(o[key]);
+        if (o[key] === undefined || o[key] === null || o[key] === '' || cur !== next) { o[key] = next; changed = true; }
+      }
+      // 주문 시각: 같은 시각이면 문자열 표현이 조금 달라도 변경으로 보지 않음
+      const tOld = Date.parse(String(o.createdAt || ''));
+      const tNew = Date.parse(String(r.createdAt || ''));
+      if (!isNaN(tNew) && tOld !== tNew) { o.createdAt = String(r.createdAt); changed = true; }
+      const dt = formatMyOrderDateTime(o.createdAt || r.createdAt) || String(r.dateTime || '').trim();
+      if (dt) setStr('dateTime', dt);
+
+      const items = Array.isArray(r.items) ? r.items : null;
+      if (items) {
+        const itemsText = items.map(function (it) {
+          return String((it && it.name) || '') + ' × ' + (Number(it && it.qty) || 0) +
+            ' (' + formatWon(it && it.price) + ')';
+        }).join('\n');
+        if (JSON.stringify(o.items || []) !== JSON.stringify(items)) { o.items = items; changed = true; }
+        if (String(o.itemsText || '') !== itemsText) { o.itemsText = itemsText; changed = true; }
+      }
+      setNum('qty', r.qty);
+      setNum('subtotal', r.subtotal);
+      setNum('shipping', r.shipping);
+      setNum('total', r.total);
+      setStr('paid', String(r.paid) === 'Y' ? 'Y' : 'N');
+      setStr('name', r.name != null ? r.name : o.name);
+      setStr('nickname', r.nickname != null ? r.nickname : o.nickname);
+      setStr('phone', r.phone != null ? r.phone : o.phone);
+      setStr('address', r.address != null ? r.address : o.address);
+      setStr('memo', r.memo != null ? r.memo : o.memo);
+      return changed;
+    }
+
+    /** [v6.7] DB 최신 주문 상태(부분 취소·전체 취소·입금 확인)를 접수된 내 주문·localStorage에 자동 반영
+     *  - 서버 응답이 정상 배열이면 반영, 전체 취소로 사라진 주문은 제거
+     *  - 네트워크 오류·RPC 실패·예상 밖 응답이면 기존 localStorage 화면 그대로 유지 */
+    function syncMyOrdersWithDb() {
+      if (!SUPA_ENABLED) return Promise.resolve(false);
+      const nos = [];
+      (state.myOrders || []).forEach(function (o) {
+        const no = o && o.orderNo ? String(o.orderNo).trim() : '';
+        if (no && nos.indexOf(no) < 0) nos.push(no);
+      });
+      const phone = state.delivery && state.delivery.phone ? String(state.delivery.phone).trim() : '';
+      if (nos.length === 0 || !phone) return Promise.resolve(false);
+      const reqNos = nos.slice(0, 100); // RPC 최대 100건 제한
+      return supaRpc('get_my_orders_sync', { p_order_nos: reqNos, p_phone: phone }).then(function (res) {
+        let rows = null;
+        if (Array.isArray(res)) rows = res;
+        else if (res && res.ok === true && Array.isArray(res.orders)) rows = res.orders;
+        if (!rows) return false;
+        const reqMap = {};
+        reqNos.forEach(function (no) { reqMap[no] = true; });
+        const rowMap = {};
+        rows.forEach(function (r) { if (r && r.orderNo) rowMap[String(r.orderNo)] = r; });
+        let removed = 0, updated = 0;
+        // ① 이 기기 localStorage 주문 갱신/제거
+        const localAll = loadLocalOrders();
+        const nextAll = [];
+        localAll.forEach(function (o) {
+          const no = o && o.orderNo ? String(o.orderNo) : '';
+          if (no && reqMap[no]) {
+            const r = rowMap[no];
+            if (!r) { removed++; return; } // 관리자가 전체 취소(DB에서 삭제)한 주문
+            if (mergeServerMyOrder(o, r)) updated++;
+          }
+          nextAll.push(o);
+        });
+        if (removed > 0 || updated > 0) saveLocalOrders(nextAll);
+        // ② 화면 상태(state.myOrders)에도 같은 규칙 적용
+        const nextMine = [];
+        (state.myOrders || []).forEach(function (o) {
+          const no = o && o.orderNo ? String(o.orderNo) : '';
+          if (no && reqMap[no]) {
+            const r = rowMap[no];
+            if (!r) return; // 전체 취소된 주문 → 화면에서 제거
+            mergeServerMyOrder(o, r);
+          }
+          nextMine.push(o);
+        });
+        state.myOrders = nextMine;
+        if (removed > 0 || updated > 0) {
+          myOrdersSyncNotice = '취소되거나 변경된 주문이 반영됐어요.';
+          if (!statementOpen) showToast(myOrdersSyncNotice);
+          return true;
+        }
+        return false;
+      }).catch(function () { return false; }); // 네트워크·RPC 오류 → 기존 화면 유지
+    }
+
     function loadMyOrders() {
       if (!state.delivery || !state.delivery.name) {
         state.myOrders = [];
@@ -836,6 +947,13 @@
           state.myOrders = res.orders || [];
           renderBadge();
           if (statementOpen) renderStatement();
+          // [v6.7] 관리자 취소·수정 내용을 DB 최신 상태로 자동 동기화 (실패해도 기존 화면 유지)
+          return syncMyOrdersWithDb().then(function (synced) {
+            if (synced) {
+              renderBadge();
+              if (statementOpen) renderStatement();
+            }
+          });
         }
       }).catch(function () { /* 조용히 무시 */ });
     }
@@ -982,6 +1100,12 @@
           '</div>';
       }
 
+      if (myOrdersSyncNotice) {
+        // [v6.7] 관리자 취소·수정 내용이 반영됐을 때 가볍게 안내
+        html += '<div class="bg-sky-50 border border-sky-200 rounded-xl p-2.5 text-xs font-bold text-sky-800" data-sync-notice="1">' +
+          esc(myOrdersSyncNotice) + '</div>';
+      }
+
       if (state.cart.length > 0) {
         html += '<div class="space-y-1">' +
           '<div class="flex items-center justify-between">' +
@@ -1091,6 +1215,7 @@
     function closeStatement() {
       statementOpen = false;
       state.justSubmitted = '';
+      myOrdersSyncNotice = ''; // [v6.7] 동기화 안내는 내 정산서를 닫으면 지움
       const m = document.getElementById('statementModal');
       m.classList.add('hidden');
       m.classList.remove('flex');
